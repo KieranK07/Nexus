@@ -1,0 +1,111 @@
+/* ============================================================================
+   NEXUS DESIGN TOKENS — the single source of truth.
+   A dark, design-led developer console. Components reference these variables,
+   never raw hex. Palette, surfaces, type, spacing, radii, elevation, motion.
+   ============================================================================ */
+:root {
+  /* --- Surfaces -------------------------------------------------------------
+     A layered near-black stack with a faint cool tint, so each elevation reads
+     as a distinct sheet of lit glass rather than flat black. --bg is the page;
+     --surface is a resting panel; --surface-2/3 are progressively lifted insets
+     (inputs, hovered rows, wells). */
+  --bg: #0a0b0d;
+  --bg-elev: #0d0e11;
+  --surface: #121419;
+  --surface-2: #171a20;
+  --surface-3: #1d212a;
+  --surface-hover: #1a1d24;
+  --surface-glass: rgba(18, 21, 27, 0.78);
+
+  /* Hairlines. Borders carry hierarchy quietly; depth comes from elevation. */
+  --border: #21242c;
+  --border-strong: #2c313b;
+  --border-faint: #181b21;
+
+  /* --- Text ---------------------------------------------------------------- */
+  --fg: #e8eaed;        /* primary text */
+  --fg-soft: #b4b8c0;   /* secondary text */
+  --muted: #7b818c;     /* labels, meta */
+  --faint: #4c515c;     /* disabled, ticks, the quietest text */
+
+  /* --- Accent + semantics -------------------------------------------------
+     One emerald accent, used sparingly as signal (active, positive, focus).
+     Semantic red/amber/blue for state. Each ships a tint + edge variant so
+     surfaces read consistently. */
+  --accent: #43d693;
+  --accent-strong: #5fe0a6;
+  --accent-dim: #2f9e6e;
+  --accent-bg: rgba(67, 214, 147, 0.10);
+  --accent-edge: rgba(67, 214, 147, 0.30);
+
+  --positive: #43d693;
+  --positive-bg: rgba(67, 214, 147, 0.10);
+  --negative: #e26d6d;
+  --negative-bg: rgba(226, 109, 109, 0.10);
+  --negative-edge: rgba(226, 109, 109, 0.32);
+  --warn: #e2b35f;
+  --warn-bg: rgba(226, 179, 95, 0.10);
+  --warn-edge: rgba(226, 179, 95, 0.30);
+  --info: #6aa8e2;
+
+  /* --- Focus ring — one consistent halo for every interactive control. ----- */
+  --ring: 0 0 0 1px var(--accent-edge), 0 0 0 4px rgba(67, 214, 147, 0.14);
+  --ring-neg: 0 0 0 1px var(--negative-edge), 0 0 0 4px rgba(226, 109, 109, 0.14);
+
+  /* --- Elevation — a real shadow scale. Panels, popovers, menus stack with
+     depth instead of relying on borders. --inset gives wells a recessed feel. */
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.40), 0 2px 8px -4px rgba(0, 0, 0, 0.55);
+  --elev-2: 0 4px 12px -4px rgba(0, 0, 0, 0.55), 0 12px 32px -12px rgba(0, 0, 0, 0.65);
+  --elev-3: 0 16px 48px -12px rgba(0, 0, 0, 0.78);
+  --inset: inset 0 1px 0 rgba(255, 255, 255, 0.02);
+
+  /* --- Radii — a small, deliberate scale. ---------------------------------- */
+  --radius-xs: 4px;
+  --radius-sm: 7px;
+  --radius: 11px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* --- Spacing — 4px base. ------------------------------------------------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* --- Type ---------------------------------------------------------------
+     A clean system sans for UI prose; the mono for data, labels, code, and the
+     terminal; the serif reserved for the greeting hero. */
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --mono: "JetBrains Mono", "IBM Plex Mono", "Berkeley Mono", ui-monospace,
+    SFMono-Regular, Menlo, monospace;
+  --serif: "Newsreader", Georgia, "Times New Roman", serif;
+
+  /* Type scale */
+  --fs-micro: 10px;
+  --fs-label: 11px;
+  --fs-sm: 12px;
+  --fs-data: 13px;
+  --fs-base: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 28px;
+  --fs-hero: clamp(22px, 2.4vw, 30px);
+
+  --ls-label: 0.14em;
+  --ls-wide: 0.18em;
+
+  /* --- Motion — subtle + fast, eased. -------------------------------------- */
+  --dur-1: 120ms;
+  --dur-2: 180ms;
+  --dur-3: 240ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* --- Layout -------------------------------------------------------------- */
+  --bar-h: 52px;
+  --maxw: 1320px;
+}

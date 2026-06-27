@@ -1,0 +1,173 @@
+/* ============================================================================
+   LOGIN — the WebAuthn gate. A single elevated glass card, centered, with a
+   faint accent halo so it reads as the one lit object on a near-black page.
+   Button/input rules here are scoped to .auth-card so they never leak into the
+   dashboard shell.
+   ============================================================================ */
+.auth-wrap {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+}
+.auth-card {
+  position: relative;
+  width: 100%;
+  max-width: 400px;
+  background: linear-gradient(180deg, var(--surface), var(--bg-elev));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+  box-shadow: var(--elev-3);
+  animation: fx-rise var(--dur-3) var(--ease) both;
+}
+/* a soft accent rail along the very top edge of the card */
+.auth-card::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 16%;
+  right: 16%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0.7;
+}
+
+.auth-title {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: 34px;
+  letter-spacing: 0.06em;
+  margin: var(--space-4) 0 var(--space-1);
+  color: var(--fg);
+}
+.auth-title .pos {
+  color: var(--accent);
+}
+.auth-state {
+  color: var(--muted);
+  font-size: var(--fs-data);
+  margin: 0 0 var(--space-5);
+}
+
+/* buttons + inputs scoped to the auth card */
+.auth-card .btn {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--fg-soft);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 11px 14px;
+  cursor: pointer;
+  margin-top: var(--space-2);
+  transition: all var(--dur-2) var(--ease);
+}
+.auth-card .btn:hover:not(:disabled) {
+  border-color: var(--accent-edge);
+  color: var(--accent-strong);
+  background: var(--surface-3);
+}
+.auth-card .btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.auth-card .btn.primary {
+  background: var(--accent-bg);
+  border-color: var(--accent-edge);
+  color: var(--accent-strong);
+}
+.auth-card .btn.primary:hover:not(:disabled) {
+  background: rgba(67, 214, 147, 0.18);
+  border-color: var(--accent);
+}
+.auth-card .btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.auth-card .input {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 11px 13px;
+  margin-top: var(--space-2);
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+.auth-card .input::placeholder {
+  color: var(--faint);
+}
+.auth-card .input:focus {
+  outline: none;
+  border-color: var(--accent-edge);
+  box-shadow: var(--ring);
+}
+
+.auth-block {
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border);
+}
+.auth-block-label {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+}
+.auth-details {
+  margin-top: var(--space-5);
+}
+.auth-details summary {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  list-style: none;
+  transition: color var(--dur-2) var(--ease);
+}
+.auth-details summary:hover {
+  color: var(--fg-soft);
+}
+.auth-details summary::-webkit-details-marker {
+  display: none;
+}
+.auth-details summary::before {
+  content: "› ";
+  color: var(--accent);
+}
+.auth-details[open] summary::before {
+  content: "⌄ ";
+}
+.auth-out {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-4);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--fg-soft);
+}
+.auth-out.ok {
+  border-color: var(--accent-edge);
+  background: var(--accent-bg);
+  color: var(--accent-strong);
+}
+.auth-out.err {
+  border-color: var(--negative-edge);
+  background: var(--negative-bg);
+  color: #f0b5b5;
+}

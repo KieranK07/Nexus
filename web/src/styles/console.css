@@ -1,0 +1,347 @@
+/* ============================================================================
+   CONSOLE — the home screen. A calm, centered Nexus assistant in the spirit of
+   Apple's product pages: lots of air, one big quiet wordmark, a soft frosted
+   input. Empty state centers everything (Spotlight-like); once a thread starts
+   the hero collapses to a slim header and the composer docks to the bottom.
+   ============================================================================ */
+.cons {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  height: calc(100vh - var(--bar-h));
+  padding: 0 var(--space-5);
+}
+.cons-empty {
+  justify-content: center;
+  gap: var(--space-5);
+}
+
+/* --- hero ----------------------------------------------------------------- */
+.cons-hero {
+  text-align: center;
+  transition: padding var(--dur-3) var(--ease);
+}
+.cons-empty .cons-hero {
+  padding-bottom: var(--space-2);
+}
+.cons:not(.cons-empty) .cons-hero {
+  padding: var(--space-4) 0 var(--space-3);
+  border-bottom: 1px solid var(--border-faint);
+}
+
+/* --- the wordmark: techy, glitchy, alive ---------------------------------
+   NEXUS rendered three times stacked: a gradient base that slowly sweeps + a
+   neon glow, plus two RGB-split ghost layers (::before cyan, ::after magenta)
+   that jitter in clipped slices. Idle = a calm shimmer with the odd glitch;
+   .working (assistant busy) cranks the glow, speed, and glitch into overdrive.
+   A mono block cursor blinks alongside. prefers-reduced-motion stills it all. */
+.cons-mark {
+  position: relative;
+  margin: 0;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.18em;
+  font-size: clamp(60px, 11vw, 132px);
+  transition: font-size var(--dur-3) var(--ease);
+}
+.cons:not(.cons-empty) .cons-mark {
+  font-size: clamp(26px, 3.6vw, 34px);
+}
+
+/* CRT scanlines drawn over the whole mark */
+.cons-mark::after {
+  content: "";
+  position: absolute;
+  inset: -0.1em -0.2em;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0) 0,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.28) 3px,
+    rgba(0, 0, 0, 0) 4px
+  );
+  mix-blend-mode: multiply;
+  opacity: 0.5;
+  animation: cons-scan 6s linear infinite;
+}
+.cons-hero.working .cons-mark::after {
+  opacity: 0.85;
+  animation-duration: 1.4s;
+}
+@keyframes cons-scan {
+  to { background-position: 0 -64px; }
+}
+
+/* leading terminal prompt */
+.cons-prompt {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--accent-dim);
+  opacity: 0.7;
+  text-shadow: 0 0 12px var(--accent-edge);
+}
+
+.cons-word {
+  position: relative;
+  display: inline-block;
+  font-family: var(--mono);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  /* animated emerald→cyan sweep, clipped to the glyphs */
+  background: linear-gradient(100deg, var(--fg) 0%, var(--accent-strong) 35%, #5fe0d6 50%, var(--accent-strong) 65%, var(--fg) 100%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 10px rgba(67, 214, 147, 0.35));
+  animation: cons-sweep 7s linear infinite;
+}
+
+/* the two glitch ghosts sit exactly over the word */
+.cons-word::before,
+.cons-word::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  pointer-events: none;
+}
+.cons-word::before {
+  text-shadow: -0.02em 0 #00fff9;
+  animation: cons-glitch-a 5.5s steps(1) infinite;
+}
+.cons-word::after {
+  text-shadow: 0.02em 0 #ff2fd0;
+  animation: cons-glitch-b 6.5s steps(1) infinite;
+}
+
+@keyframes cons-sweep {
+  to { background-position: 240% 0; }
+}
+
+/* idle glitch: mostly hidden (clipped to nothing), the odd slice flickers in */
+@keyframes cons-glitch-a {
+  0%, 92%, 100% { clip-path: inset(50% 0 50% 0); transform: none; opacity: 0; }
+  93% { clip-path: inset(8% 0 78% 0); transform: translate(-3px, 0); opacity: 0.9; }
+  95% { clip-path: inset(62% 0 22% 0); transform: translate(3px, 0); opacity: 0.9; }
+  97% { clip-path: inset(34% 0 50% 0); transform: translate(-2px, 0); opacity: 0.8; }
+}
+@keyframes cons-glitch-b {
+  0%, 90%, 100% { clip-path: inset(50% 0 50% 0); transform: none; opacity: 0; }
+  91% { clip-path: inset(74% 0 10% 0); transform: translate(3px, 0); opacity: 0.9; }
+  94% { clip-path: inset(20% 0 62% 0); transform: translate(-3px, 0); opacity: 0.9; }
+  96% { clip-path: inset(46% 0 38% 0); transform: translate(2px, 0); opacity: 0.8; }
+}
+
+/* blinking terminal cursor */
+.cons-cursor {
+  display: inline-block;
+  width: 0.5em;
+  height: 0.82em;
+  margin-bottom: 0.06em;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent-edge);
+  border-radius: 2px;
+  animation: cons-cursor-blink 1.1s steps(1) infinite;
+}
+@keyframes cons-cursor-blink {
+  0%, 50% { opacity: 1; }
+  50.01%, 100% { opacity: 0; }
+}
+
+/* ---- WORKING: assistant is thinking — overdrive everything ---- */
+.cons-hero.working .cons-word {
+  animation-duration: 2.2s;
+  filter: drop-shadow(0 0 18px rgba(67, 214, 147, 0.65)) drop-shadow(0 0 4px rgba(0, 255, 249, 0.5));
+}
+.cons-hero.working .cons-word::before {
+  animation: cons-glitch-a 0.9s steps(1) infinite;
+}
+.cons-hero.working .cons-word::after {
+  animation: cons-glitch-b 1.1s steps(1) infinite;
+}
+.cons-hero.working .cons-mark {
+  animation: cons-flicker 3s linear infinite;
+}
+.cons-hero.working .cons-cursor {
+  animation-duration: 0.45s;
+  background: var(--accent-strong);
+}
+@keyframes cons-flicker {
+  0%, 100% { opacity: 1; }
+  92% { opacity: 1; }
+  93% { opacity: 0.7; }
+  94% { opacity: 1; }
+  96% { opacity: 0.85; }
+  97% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cons-word,
+  .cons-word::before,
+  .cons-word::after,
+  .cons-cursor,
+  .cons-hero.working .cons-mark {
+    animation: none !important;
+  }
+  .cons-word::before,
+  .cons-word::after { opacity: 0 !important; }
+}
+
+.cons-brief {
+  margin: var(--space-4) auto 0;
+  max-width: 38rem;
+  color: var(--fg-soft);
+  font-size: var(--fs-lg);
+  line-height: 1.5;
+}
+.cons:not(.cons-empty) .cons-brief {
+  margin-top: var(--space-2);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.cons-sub {
+  margin: var(--space-2) auto 0;
+  color: var(--muted);
+  font-size: var(--fs-data);
+}
+
+.cons-modelrow {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-4);
+}
+.cons:not(.cons-empty) .cons-modelrow {
+  margin-top: var(--space-3);
+}
+
+/* --- transcript ----------------------------------------------------------- */
+.cons-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--space-5) 0;
+  scrollbar-width: thin;
+}
+.cons-msg {
+  display: flex;
+  margin: var(--space-4) 0;
+}
+.cons-msg.user {
+  justify-content: flex-end;
+}
+.cons-msg-body {
+  font-size: var(--fs-base);
+  line-height: 1.7;
+}
+.cons-msg.user .cons-msg-body {
+  max-width: 80%;
+  padding: 10px 15px;
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-edge);
+  color: var(--fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cons-msg.assistant .cons-msg-body {
+  max-width: 100%;
+  color: var(--fg-soft);
+}
+
+/* --- composer ------------------------------------------------------------- */
+.cons-dock {
+  flex: 0 0 auto;
+  padding: var(--space-3) 0 var(--space-5);
+}
+.cons-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  background: var(--surface-glass);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-2), var(--inset);
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+.cons-bar:focus-within {
+  border-color: var(--accent-edge);
+  box-shadow: var(--ring), var(--elev-2);
+}
+.cons-input {
+  flex: 1 1 auto;
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: var(--fs-base);
+  line-height: 1.6;
+  padding: 8px 0;
+  max-height: 200px;
+}
+.cons-input::placeholder {
+  color: var(--faint);
+}
+.cons-send {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-pill);
+  border: none;
+  background: var(--accent);
+  color: #062518;
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity var(--dur-2) var(--ease), transform var(--dur-1) var(--ease);
+}
+.cons-send:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.cons-send:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.cons-foot {
+  text-align: center;
+  margin-top: var(--space-3);
+  color: var(--faint);
+  font-size: var(--fs-sm);
+}
+
+/* thinking dots reuse the chat animation if present; define a fallback here */
+.cons-msg .thinking {
+  display: inline-flex;
+  gap: 5px;
+  padding: 6px 0;
+}
+.cons-msg .thinking span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: cons-blink 1.2s infinite ease-in-out both;
+}
+.cons-msg .thinking span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.cons-msg .thinking span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes cons-blink {
+  0%, 80%, 100% { opacity: 0.25; }
+  40% { opacity: 1; }
+}

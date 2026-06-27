@@ -1,0 +1,137 @@
+/* ============================================================================
+   SELECT — the custom <Select> dropdown used app-wide in place of native
+   <select>. A glass popover with accent selection, smooth open, full a11y.
+   ============================================================================ */
+
+.sel {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+}
+.form-row .sel {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.sel-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  padding: 9px 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease),
+    background var(--dur-2) var(--ease);
+}
+.sel-trigger:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+.sel-trigger:focus-visible,
+.sel-trigger.open {
+  outline: none;
+  border-color: var(--accent-edge);
+  box-shadow: var(--ring);
+}
+.sel-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sel-arrow {
+  color: var(--muted);
+  font-size: 9px;
+  transition: transform var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+.sel-trigger.open .sel-arrow {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
+.sel-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-height: 264px;
+  overflow-y: auto;
+  padding: 5px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--elev-3);
+  transform-origin: top;
+  animation: sel-in var(--dur-2) var(--ease-out);
+}
+.sel-pop.right {
+  left: auto;
+  right: 0;
+  min-width: 168px;
+}
+@keyframes sel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.sel-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-xs);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  padding: 8px 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.sel-opt.active {
+  background: var(--surface-3);
+  color: var(--fg);
+}
+.sel-opt.selected {
+  color: var(--accent);
+}
+.sel-opt.active.selected {
+  background: var(--accent-bg);
+}
+.sel-opt-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sel-check {
+  color: var(--accent);
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sel-pop {
+    animation: none;
+  }
+  .sel-arrow {
+    transition: none;
+  }
+}

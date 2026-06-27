@@ -1,0 +1,50 @@
+/* ============================================================================
+   FX — the thin ambient layer that sits over the whole app: a quiet backdrop
+   wash, dark form controls, and consistent accent scrollbars. Depth and motion
+   now live in tokens + shell; this file stays deliberately minimal.
+   ============================================================================ */
+
+:root {
+  color-scheme: dark;
+}
+
+/* A soft, near-invisible accent wash anchored to the top of the page — enough
+   to keep the near-black backdrop from feeling dead, never enough to distract. */
+body {
+  background:
+    radial-gradient(120% 70% at 50% -10%, rgba(67, 214, 147, 0.045), transparent 60%),
+    radial-gradient(100% 60% at 100% 0%, rgba(106, 168, 226, 0.03), transparent 55%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+/* keep real content above the wash */
+.statusbar,
+.content,
+.auth-wrap {
+  position: relative;
+  z-index: 1;
+}
+
+/* --- thin accent scrollbars app-wide --- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-dim);
+  background-clip: padding-box;
+}

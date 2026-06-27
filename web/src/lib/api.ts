@@ -1,0 +1,378 @@
+import type {
+  ChartData,
+  Dashboard,
+  Me,
+  MorningResponse,
+  NetWorthSummary,
+} from "./types";
+
+export async function getMe(): Promise<Me> {
+  const res = await fetch("/api/auth/me");
+  if (!res.ok) return { authenticated: false, enrolled: false };
+  return res.json();
+}
+
+export async function getDashboard(): Promise<Dashboard> {
+  const res = await fetch("/api/dashboard");
+  if (res.status === 401) throw new Error("unauthenticated");
+  if (!res.ok) throw new Error(`dashboard failed: ${res.status}`);
+  return res.json();
+}
+
+export async function recover(code: string): Promise<string> {
+  const res = await fetch("/api/auth/recover", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Recovery failed");
+  return body.message || "Recovered.";
+}
+
+export async function logout(csrf: string): Promise<void> {
+  await fetch("/api/auth/logout", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+}
+
+// --- Google (Gmail + Calendar) ---
+
+// connectGoogle navigates the browser to the server's connect route, which
+// redirects to Google's consent screen. A top-level navigation (not fetch)
+// carries the session cookie and can follow the cross-origin redirect.
+export function connectGoogle(): void {
+  window.location.href = "/api/oauth/google/connect";
+}
+
+export async function disconnectGoogle(csrf: string): Promise<void> {
+  const res = await fetch("/api/oauth/google/disconnect", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (!res.ok) throw new Error("Disconnect failed");
+}
+
+export async function createDraft(
+  csrf: string,
+  draft: { to: string; subject: string; body: string },
+): Promise<void> {
+  const res = await fetch("/api/gmail/drafts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify(draft),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not create draft");
+}
+
+export async function createEvent(
+  csrf: string,
+  event: { summary: string; start: string; end: string; description: string; calendarId?: string },
+): Promise<void> {
+  const res = await fetch("/api/calendar/events", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify(event),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not create event");
+}
+
+// --- Gmail mailbox browser ---
+
+export type MailItem = {
+  id: string;
+  from: string;
+  subject: string;
+  date: string;
+  snippet: string;
+  unread: boolean;
+};
+
+export type MailMessage = {
+  id: string;
+  from?: string;
+  to?: string;
+  cc?: string;
+  subject?: string;
+  date?: string;
+  body: string;
+  html: string;
+  snippet: string;
+  unread: boolean;
+};
+
+export async function listMessages(
+  q?: string,
+  pageToken?: string,
+): Promise<{ messages: MailItem[]; nextPageToken?: string }> {
+  const p = new URLSearchParams();
+  if (q) p.set("q", q);
+  if (pageToken) p.set("pageToken", pageToken);
+  return apiGet(`/api/gmail/messages?${p.toString()}`);
+}
+
+export function getMessage(id: string): Promise<MailMessage> {
+  return apiGet<MailMessage>(`/api/gmail/messages/${encodeURIComponent(id)}`);
+}
+
+export async function sendEmail(
+  csrf: string,
+  msg: { to: string; subject: string; body: string },
+): Promise<void> {
+  const res = await fetch("/api/gmail/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify(msg),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not send email");
+}
+
+// --- Calendar (full view) ---
+
+export type CalListItem = {
+  id: string;
+  summary: string;
+  backgroundColor: string;
+  primary: boolean;
+  selected: boolean;
+};
+
+export type CalEvent = {
+  id: string;
+  summary: string;
+  start: string; // RFC3339, or YYYY-MM-DD for all-day
+  end: string;
+  allDay: boolean;
+  calendarId: string;
+};
+
+export function listCalendars(): Promise<{ calendars: CalListItem[] }> {
+  return apiGet("/api/calendar/calendars");
+}
+
+export function listEvents(
+  calendarId: string,
+  timeMin: string,
+  timeMax: string,
+): Promise<{ events: CalEvent[] }> {
+  const p = new URLSearchParams({ calendarId, timeMin, timeMax });
+  return apiGet(`/api/calendar/events?${p.toString()}`);
+}
+
+// --- Claude / assistant (Phase 4) ---
+
+// getMorning fetches the generated briefing for the hero. It returns null on any
+// failure so the caller falls back to the static greeting. This (the entrance
+// line) is the only feature that uses Anthropic API credits — the console chat
+// runs on the Claude subscription via the terminal /chat socket.
+export async function getMorning(): Promise<MorningResponse | null> {
+  try {
+    const res = await fetch("/api/claude/morning");
+    if (!res.ok) return null;
+    return (await res.json()) as MorningResponse;
+  } catch {
+    return null;
+  }
+}
+
+// --- Net Worth (Phase 5) ---
+
+export async function getNetWorth(): Promise<NetWorthSummary> {
+  const res = await fetch("/api/networth/summary");
+  if (res.status === 401) throw new Error("unauthenticated");
+  if (!res.ok) throw new Error(`net worth failed: ${res.status}`);
+  return res.json();
+}
+
+async function nwWrite(
+  csrf: string,
+  path: string,
+  method: "POST" | "DELETE",
+  body?: unknown,
+): Promise<void> {
+  const res = await fetch(path, {
+    method,
+    headers: {
+      "X-CSRF-Token": csrf,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Request failed");
+}
+
+export function upsertHolding(
+  csrf: string,
+  h: { id?: number; ticker: string; qty: string; type: string; label?: string },
+): Promise<void> {
+  return nwWrite(csrf, "/api/networth/holdings", "POST", h);
+}
+
+export function deleteHolding(csrf: string, id: number): Promise<void> {
+  return nwWrite(csrf, `/api/networth/holdings/${id}`, "DELETE");
+}
+
+export function upsertBalance(
+  csrf: string,
+  b: { id?: number; label: string; amount: string; kind: string },
+): Promise<void> {
+  return nwWrite(csrf, "/api/networth/balances", "POST", b);
+}
+
+export function deleteBalance(csrf: string, id: number): Promise<void> {
+  return nwWrite(csrf, `/api/networth/balances/${id}`, "DELETE");
+}
+
+export function takeSnapshot(csrf: string): Promise<void> {
+  return nwWrite(csrf, "/api/networth/snapshot", "POST");
+}
+
+// --- shared helpers (Phase 6) ---
+
+async function apiGet<T>(path: string): Promise<T> {
+  const res = await fetch(path);
+  if (res.status === 401) throw new Error("unauthenticated");
+  if (!res.ok) throw new Error(`request failed: ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+// --- Net Worth charts (Phase 7A) ---
+
+export function getChart(ticker: string, type: "equity" | "crypto"): Promise<ChartData> {
+  return apiGet<ChartData>(`/api/networth/chart/${encodeURIComponent(ticker)}?type=${type}`);
+}
+
+// --- Claude Code terminal ---
+
+// listDirs returns the immediate subdirectories of <base>/<path>, confined to
+// the allowlisted base. Throws with the server's message (e.g. base dir unset).
+export async function listDirs(path: string): Promise<{ path: string; dirs: string[] }> {
+  const res = await fetch(`/api/terminal/dirs?path=${encodeURIComponent(path)}`);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `listing failed: ${res.status}`);
+  return body;
+}
+
+// terminalWSURL builds the same-origin WebSocket URL for a session in dir (a
+// path relative to the base). endpoint is "ws" (interactive PTY) or "chat"
+// (structured stream-json agent). The session cookie rides along automatically.
+export function terminalWSURL(
+  dir: string,
+  endpoint: "ws" | "chat" = "ws",
+  shell = false,
+): string {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  let u = `${proto}://${location.host}/api/terminal/${endpoint}?dir=${encodeURIComponent(dir)}`;
+  if (shell) u += "&shell=1";
+  return u;
+}
+
+// --- Control (process/service monitor) ---
+
+export interface ControlTarget {
+  id: number;
+  name: string;
+  checkCmd: string;
+  startCmd: string;
+  stopCmd: string;
+  up: boolean;
+  hasResult: boolean;
+  lastOutput: string;
+  checkedAt: string;
+}
+
+export type ControlInput = { name: string; checkCmd: string; startCmd: string; stopCmd: string };
+export type ControlActionResult = { ok: boolean; exitCode: number; output: string; up: boolean };
+
+export function listTargets(): Promise<{ targets: ControlTarget[] }> {
+  return apiGet<{ targets: ControlTarget[] }>("/api/control/targets");
+}
+
+export async function addTarget(csrf: string, t: ControlInput): Promise<void> {
+  await ctrlWrite(csrf, "/api/control/targets", "POST", t);
+}
+
+export async function deleteTarget(csrf: string, id: number): Promise<void> {
+  await ctrlWrite(csrf, `/api/control/targets/${id}`, "DELETE");
+}
+
+export function runAction(
+  csrf: string,
+  id: number,
+  action: "check" | "start" | "stop",
+): Promise<ControlActionResult> {
+  return ctrlWrite(csrf, `/api/control/targets/${id}/action`, "POST", { action });
+}
+
+// --- Home (smart-home devices via SmartThings) ---
+
+export interface HomeDevice {
+  id: string;
+  alias: string;
+  model: string;
+  kind: string; // "switch" | "plug" | "bulb"
+  on: boolean;
+  host: string;
+}
+
+// connectSmartThings navigates to the OAuth connect route (top-level nav carries
+// the session cookie and can follow the cross-origin redirect to SmartThings).
+export function connectSmartThings(): void {
+  window.location.href = "/api/oauth/smartthings/connect";
+}
+
+// listDevices returns the SmartThings switch devices with live on/off state. It
+// throws an Error whose message includes "not connected" when OAuth isn't linked.
+export async function listDevices(): Promise<{ devices: HomeDevice[] }> {
+  const res = await fetch("/api/smartthings/devices");
+  if (res.status === 401) throw new Error("unauthenticated");
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `request failed: ${res.status}`);
+  return body;
+}
+
+export function toggleDevice(csrf: string, id: string, on: boolean): Promise<{ ok: boolean; on: boolean }> {
+  return ctrlWrite(csrf, `/api/smartthings/devices/${encodeURIComponent(id)}/toggle`, "POST", { on });
+}
+
+// --- Memory graph (Obsidian-style view of the memory notes) ---
+
+export interface MemNode {
+  id: string;
+  title: string;
+  type: string;
+  description: string;
+  observations?: string[];
+  source?: string; // "mem" | "tag"
+  created?: string;
+  degree: number;
+  ghost?: boolean;
+}
+export interface MemLink {
+  source: string;
+  target: string;
+}
+export interface MemGraph {
+  nodes: MemNode[];
+  links: MemLink[];
+}
+
+export function getMemoryGraph(): Promise<MemGraph> {
+  return apiGet<MemGraph>("/api/memgraph/graph");
+}
+
+async function ctrlWrite(csrf: string, path: string, method: string, body?: unknown): Promise<any> {
+  const res = await fetch(path, {
+    method,
+    headers: { "X-CSRF-Token": csrf, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Request failed");
+  return data;
+}

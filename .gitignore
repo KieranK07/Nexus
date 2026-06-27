@@ -1,0 +1,28 @@
+# Secrets & local config
+.env
+.env.local
+
+# SQLite database and WAL/SHM sidecars
+*.db
+*.db-*
+
+# Build output
+/nexus
+nexus.exe
+nexus.exe~
+*.exe
+*.exe~
+/dist/
+# Ignore the Vite build output but keep the directory (with .gitkeep) so the
+# go:embed of web/dist always compiles, even on a fresh checkout.
+web/dist/*
+!web/dist/.gitkeep
+
+# Node
+node_modules/
+*.tsbuildinfo
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.log

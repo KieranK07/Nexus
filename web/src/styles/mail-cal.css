@@ -1,0 +1,683 @@
+/* ============================================================================
+   EMAIL + CALENDAR full-page views, the composer, and the slimmed console.
+   Built on tokens; open, professional, claude.ai-adjacent calm.
+   ============================================================================ */
+
+/* slimmed operator console: net worth glance + the assistant */
+.console-2 {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(0, 1.5fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .console-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.empty-connect {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  min-height: 50vh;
+  color: var(--muted);
+}
+
+/* shared height for the full-page views */
+.mail,
+.cal {
+  height: calc(100vh - var(--bar-h) - 92px);
+  min-height: 460px;
+}
+
+/* ==========================================================================
+   EMAIL
+   ========================================================================== */
+.mail {
+  display: grid;
+  grid-template-columns: 188px minmax(300px, 360px) 1fr;
+  gap: var(--space-4);
+}
+@media (max-width: 980px) {
+  .mail {
+    grid-template-columns: 160px 1fr;
+  }
+  .mail-read {
+    display: none;
+  }
+  /* reading mode: collapse the list, show the message full-width with a back btn */
+  .mail.reading {
+    grid-template-columns: 1fr;
+  }
+  .mail.reading .mail-side,
+  .mail.reading .mail-list {
+    display: none;
+  }
+  .mail.reading .mail-read {
+    display: block;
+  }
+}
+/* Back button only matters on the collapsed mobile layout. */
+.mail-back {
+  display: none;
+  margin-bottom: var(--space-3);
+}
+@media (max-width: 980px) {
+  .mail.reading .mail-back {
+    display: inline-flex;
+  }
+}
+
+.mail-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.mail-compose {
+  width: 100%;
+  justify-content: center;
+}
+.mail-search .input {
+  font-family: var(--sans);
+}
+.mail-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--space-2);
+}
+.mail-folder {
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: var(--fs-data);
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+.mail-folder:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.mail-folder.active {
+  background: var(--accent-bg);
+  color: var(--accent-strong);
+}
+
+.mail-list {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.mail-muted {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  padding: var(--space-4);
+}
+.mail-err {
+  color: var(--negative);
+  font-size: var(--fs-sm);
+  padding: var(--space-4);
+}
+.mail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+  transition: background var(--dur-2) var(--ease);
+}
+.mail-row:hover {
+  background: var(--surface-2);
+}
+.mail-row.sel {
+  background: var(--accent-bg);
+}
+.mail-row-top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.mail-row-from {
+  color: var(--fg-soft);
+  font-size: var(--fs-data);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-row.unread .mail-row-from,
+.mail-row.unread .mail-row-subj {
+  color: var(--fg);
+  font-weight: 600;
+}
+.mail-row-date {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  flex: 0 0 auto;
+}
+.mail-row-subj {
+  color: var(--fg-soft);
+  font-size: var(--fs-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-row-snip {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mail-more {
+  margin: var(--space-3);
+}
+
+.mail-read {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-y: auto;
+  padding: var(--space-5);
+}
+.mail-read-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+.mail-msg-subj {
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  color: var(--fg);
+  margin: 0 0 var(--space-3);
+}
+.mail-msg-meta {
+  font-size: var(--fs-sm);
+  color: var(--fg-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.mail-msg-actions {
+  margin: var(--space-3) 0;
+}
+.mail-body {
+  font-size: var(--fs-base);
+  line-height: 1.7;
+  color: var(--fg-soft);
+}
+.mail-body.text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.mail-body.html {
+  background: #fff;
+  color: #111;
+  border-radius: var(--radius-sm);
+  padding: var(--space-4);
+  overflow-x: auto;
+}
+.mail-body.html a {
+  color: #0b5cad;
+}
+.mail-body.html img {
+  max-width: 100%;
+  height: auto;
+}
+.mail-imgnote {
+  font-size: var(--fs-sm);
+  color: var(--warn);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-edge);
+  border-radius: var(--radius-sm);
+  padding: 7px 11px;
+  margin-bottom: var(--space-3);
+}
+
+/* ==========================================================================
+   CONTROL (process/service monitor)
+   ========================================================================== */
+.ctrl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.ctrl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ctrl-err {
+  color: var(--negative);
+  font-size: var(--fs-sm);
+}
+.ctrl-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.ctrl-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.ctrl-row-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.ctrl-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--faint);
+}
+.ctrl-dot.up {
+  background: var(--positive, #43d693);
+  box-shadow: 0 0 8px var(--positive, #43d693);
+}
+.ctrl-dot.down {
+  background: var(--negative);
+  box-shadow: 0 0 8px var(--negative);
+}
+.ctrl-dot.unknown {
+  background: var(--faint);
+}
+.ctrl-name {
+  font-weight: 600;
+  color: var(--fg);
+}
+.ctrl-state {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  color: var(--muted);
+}
+.ctrl-when {
+  color: var(--faint);
+}
+.ctrl-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.btn.sm {
+  padding: 4px 10px;
+  font-size: var(--fs-micro);
+}
+.ctrl-out {
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  color: var(--fg-soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.ctrl-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.ctrl-add .mono {
+  font-family: var(--mono);
+}
+.ctrl-add-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   HOME (TP-Link Kasa smart-home devices)
+   ========================================================================== */
+.home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+.home-dev {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: left;
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
+}
+.home-dev:hover {
+  background: var(--surface-2);
+}
+.home-dev.on {
+  border-color: color-mix(in srgb, var(--positive, #43d693) 55%, var(--border));
+}
+.home-dev:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.home-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--faint);
+}
+.home-dot.on {
+  background: var(--positive, #43d693);
+  box-shadow: 0 0 10px var(--positive, #43d693);
+}
+.home-dev-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.home-dev-name {
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-dev-sub {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.home-state {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+.home-dev.on .home-state {
+  color: var(--positive, #43d693);
+}
+
+/* settings page */
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.settings .check {
+  margin-top: var(--space-2);
+  font-size: var(--fs-data);
+  color: var(--fg-soft);
+}
+
+/* ==========================================================================
+   COMPOSER (mail) + shared modal head
+   ========================================================================== */
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.composer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--fg);
+  margin-bottom: var(--space-1);
+}
+.composer-body {
+  min-height: 220px;
+  resize: vertical;
+  font-family: var(--sans);
+  line-height: 1.6;
+}
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.composer-note {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+/* ==========================================================================
+   CALENDAR
+   ========================================================================== */
+.cal {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: var(--space-4);
+}
+@media (max-width: 860px) {
+  .cal {
+    grid-template-columns: 1fr;
+  }
+  .cal-side {
+    display: none;
+  }
+}
+.cal-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.cal-new {
+  width: 100%;
+  justify-content: center;
+}
+.cal-side-title {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-top: var(--space-2);
+}
+.cal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cal-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 5px 4px;
+  font-size: var(--fs-sm);
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.cal-pick input {
+  accent-color: var(--accent);
+}
+.cal-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  flex: 0 0 auto;
+}
+.cal-pick-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-4);
+}
+.cal-month {
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  color: var(--fg);
+  margin: 0;
+}
+.cal-nav {
+  display: flex;
+  gap: var(--space-2);
+}
+.cal-err {
+  color: var(--negative);
+  font-size: var(--fs-sm);
+  margin-bottom: var(--space-2);
+}
+.cal-grid {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  grid-auto-rows: 1fr;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  min-height: 0;
+}
+.cal-dow {
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+  text-align: center;
+  padding: 6px 0;
+  grid-row: 1;
+}
+.cal-cell {
+  background: var(--surface);
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background var(--dur-2) var(--ease);
+}
+.cal-cell:hover {
+  background: var(--surface-2);
+}
+.cal-cell.out {
+  background: var(--bg-elev);
+}
+.cal-cell.out .cal-cell-n {
+  color: var(--faint);
+}
+.cal-cell-n {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  color: var(--fg-soft);
+  font-variant-numeric: tabular-nums;
+}
+.cal-cell.today .cal-cell-n {
+  color: var(--bg);
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+}
+.cal-cell-evs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+}
+.cal-ev {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-micro);
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 1px 5px;
+  min-height: 15px;
+  background: color-mix(in srgb, var(--c, #43d693) 26%, transparent);
+  border-left: 3px solid var(--c, #43d693);
+  border-radius: 3px;
+}
+/* Continuation days of a multi-day event: square the joined edges so the bars
+   read as one span rather than separate pills. */
+.cal-ev:not(.is-start) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left-width: 0;
+  padding-left: 5px;
+}
+.cal-ev:not(.is-end) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.cal-ev-t {
+  font-family: var(--mono);
+  color: var(--muted);
+}
+.cal-ev-s {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cal-ev-more {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+}
+
+/* event-create modal */
+.cal-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cal-modal-box {
+  width: min(440px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-3);
+  padding: var(--space-5);
+}
