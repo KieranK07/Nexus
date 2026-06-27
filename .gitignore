@@ -1,6 +1,8 @@
 # Secrets & local config
 .env
 .env.local
+.claude/
+CLAUDE.md
 
 # SQLite database and WAL/SHM sidecars
 *.db
