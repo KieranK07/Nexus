@@ -29,6 +29,11 @@ type Config struct {
 	SetupToken  string // NEXUS_SETUP_TOKEN  (one-time WebAuthn enrollment)
 	ActionToken string // NEXUS_ACTION_TOKEN (bearer for /api/action/ask)
 
+	// MCPToken gates the remote MCP endpoint (/mcp/<token>). It is the secret in
+	// the URL path — the whole gate, same as the personal memory MCP server. Unset
+	// = the MCP endpoint is not mounted (opt-in).
+	MCPToken string // NEXUS_MCP_TOKEN
+
 	// WebAuthn relying-party identity. RPID is the effective domain (e.g.
 	// dash.example.com or localhost); Origin is the full scheme+host the
 	// browser sends (e.g. https://dash.example.com or http://localhost:8765).
@@ -40,9 +45,17 @@ type Config struct {
 	AnthropicAPIKey    string // ANTHROPIC_API_KEY
 	GoogleClientID     string // GOOGLE_CLIENT_ID
 	GoogleClientSecret string // GOOGLE_CLIENT_SECRET
-	GoogleRedirectURL  string // GOOGLE_REDIRECT_URL
 	FinnhubAPIKey      string // FINNHUB_API_KEY
 	TwelveDataAPIKey   string // TWELVEDATA_API_KEY
+
+	// Plaid bank aggregation (free Trial plan). ClientID + Secret come from the
+	// Plaid dashboard (dashboard.plaid.com/developers/keys). Env is
+	// sandbox|production ("sandbox" = fake test banks; "production" = real data on
+	// the free Trial). All unset = the Net Worth "Linked accounts" panel stays in
+	// its not-configured state.
+	PlaidClientID string // PLAID_CLIENT_ID
+	PlaidSecret   string // PLAID_SECRET
+	PlaidEnv      string // PLAID_ENV
 
 	// TP-Link Kasa cloud account. When set, the Home module controls Kasa devices
 	// via the TP-Link cloud (works across subnets / behind a second router) instead
@@ -72,15 +85,18 @@ func Load() (*Config, error) {
 		DBPath:                  envStr("NEXUS_DB_PATH", "nexus.db"),
 		SetupToken:              os.Getenv("NEXUS_SETUP_TOKEN"),
 		ActionToken:             os.Getenv("NEXUS_ACTION_TOKEN"),
+		MCPToken:                os.Getenv("NEXUS_MCP_TOKEN"),
 		RPID:                    os.Getenv("NEXUS_RP_ID"),
 		Origin:                  os.Getenv("NEXUS_ORIGIN"),
 		RPDisplayName:           envStr("NEXUS_RP_DISPLAY_NAME", "Nexus"),
 		AnthropicAPIKey:         os.Getenv("ANTHROPIC_API_KEY"),
 		GoogleClientID:          os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleClientSecret:      os.Getenv("GOOGLE_CLIENT_SECRET"),
-		GoogleRedirectURL:       os.Getenv("GOOGLE_REDIRECT_URL"),
 		FinnhubAPIKey:           os.Getenv("FINNHUB_API_KEY"),
 		TwelveDataAPIKey:        os.Getenv("TWELVEDATA_API_KEY"),
+		PlaidClientID:           os.Getenv("PLAID_CLIENT_ID"),
+		PlaidSecret:             os.Getenv("PLAID_SECRET"),
+		PlaidEnv:                envStr("PLAID_ENV", "sandbox"),
 		KasaUsername:            os.Getenv("KASA_USERNAME"),
 		KasaPassword:            os.Getenv("KASA_PASSWORD"),
 		SmartThingsClientID:     os.Getenv("SMARTTHINGS_CLIENT_ID"),
@@ -138,28 +154,16 @@ func (c *Config) RequireWebAuthn() error {
 	return nil
 }
 
-// RequireAnthropic returns an error if the Anthropic key is unset.
-func (c *Config) RequireAnthropic() error {
-	if c.AnthropicAPIKey == "" {
-		return errors.New("ANTHROPIC_API_KEY is required. Create a key at https://console.anthropic.com/ and set it in .env")
-	}
-	return nil
-}
-
 // GoogleConfigured reports whether the Google OAuth client credentials are set.
 // Google modules (Gmail, Calendar) are only registered when this is true.
 func (c *Config) GoogleConfigured() bool {
 	return c.GoogleClientID != "" && c.GoogleClientSecret != ""
 }
 
-// GoogleRedirect returns the OAuth redirect URI. It is derived from NEXUS_ORIGIN
-// (origin + /api/oauth/google/callback) so it always matches the running host;
-// GOOGLE_REDIRECT_URL may override it if a non-standard path is ever needed.
+// GoogleRedirect returns the OAuth redirect URI, derived from NEXUS_ORIGIN
+// (origin + /api/oauth/google/callback) so it always matches the running host.
 // This must exactly equal a redirect URI registered on the Google OAuth client.
 func (c *Config) GoogleRedirect() string {
-	if c.GoogleRedirectURL != "" {
-		return c.GoogleRedirectURL
-	}
 	return strings.TrimRight(c.Origin, "/") + "/api/oauth/google/callback"
 }
 

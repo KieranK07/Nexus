@@ -38,6 +38,16 @@
   --accent-bg: rgba(67, 214, 147, 0.10);
   --accent-edge: rgba(67, 214, 147, 0.30);
 
+  /* Secondary accents for gradients and ambient light only — emerald stays the
+     one interactive signal. */
+  --accent2: #62d9f7;
+  --accent3: #9d8cff;
+
+  /* Glow — neon halos for hero elements and hover states. */
+  --glow-accent: 0 0 18px -2px rgba(67, 214, 147, 0.45);
+  --glow-accent-soft: 0 0 24px -8px rgba(67, 214, 147, 0.28);
+  --glow-cyan: 0 0 18px -2px rgba(98, 217, 247, 0.40);
+
   --positive: #43d693;
   --positive-bg: rgba(67, 214, 147, 0.10);
   --negative: #e26d6d;

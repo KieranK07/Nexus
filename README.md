@@ -121,8 +121,43 @@ Auth (Phase 1) additionally requires the relying-party identity at boot:
 | `NEXUS_ORIGIN`  | **yes**  | full origin the browser sends                    |
 
 Other phase-specific variables (`NEXUS_SETUP_TOKEN`, `NEXUS_ACTION_TOKEN`,
-`ANTHROPIC_API_KEY`, `GOOGLE_*`, `FINNHUB_API_KEY` / `TWELVEDATA_API_KEY`) are
-documented in `.env.example` and validated by the phase that needs them.
+`NEXUS_MCP_TOKEN`, `ANTHROPIC_API_KEY`, `GOOGLE_*`, `FINNHUB_API_KEY` /
+`TWELVEDATA_API_KEY`) are documented in `.env.example` and validated by the phase
+that needs them.
+
+### Remote MCP endpoint
+
+Setting `NEXUS_MCP_TOKEN` mounts a remote MCP server at `/mcp/<token>` (reached
+over the same Cloudflare Tunnel). It exposes two generic tools, `list_sources`
+and `query(source)`, that read the module registry, so an external agent
+(claude.ai) can query **any** registered module and every module added later,
+with no per-module code. A module may implement `mcp.Detailer` (`MCPData`) to
+return richer detail than its dashboard card — `networth` does, so `query
+networth` lists every linked bank/brokerage account by name (e.g. a Roth IRA),
+each holding, and manual balances, letting the agent answer specific questions
+like a single account's balance. It is **read-only**; there are no state-changing
+tools, and every query is written to the audit log.
+
+**Auth** (layered on the one `NEXUS_MCP_TOKEN` secret):
+
+- the secret is the URL path segment — the endpoint 404s without it;
+- token issuance is gated on it (the OAuth `client_id` must equal it), so the
+  OAuth endpoints are not an open token oracle;
+- the endpoint requires a valid, signed, expiring bearer that the OAuth flow
+  mints (12 h access / 30 d refresh), so a leaked token dies on expiry and a
+  forged one fails the HMAC check — **for remote callers**. Local loopback
+  callers (Claude Code on the same box) are exempt from the bearer: the server
+  binds loopback only, so a request without a `CF-Connecting-IP` header
+  originated on this machine, where `.env` and the secret path are already
+  reachable. The tunnel always sets that header and a remote client can't strip
+  it, so its absence reliably means local. This is why Claude Code connects with
+  just the URL (no OAuth), while claude.ai does the full handshake.
+
+Add it as a claude.ai custom connector with URL
+`https://dash.example.com/mcp/<token>` **and the same token value in the "OAuth
+Client ID" field** (that value gates the OAuth handshake). Rotating the secret
+invalidates the URL, the connector's authorization, and all outstanding tokens
+at once.
 
 ## Auth & passkey enrollment (Phase 1)
 

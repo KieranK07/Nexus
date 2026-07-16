@@ -29,8 +29,16 @@
 /* shared height for the full-page views */
 .mail,
 .cal {
-  height: calc(100vh - var(--bar-h) - 92px);
+  height: calc(100dvh - var(--bar-h) - 92px);
   min-height: 460px;
+}
+/* Phones: drop the floor so a short viewport under the wrapped bar doesn't push
+   content off-screen (the dvh calc governs). */
+@media (max-width: 640px) {
+  .mail,
+  .cal {
+    min-height: 0;
+  }
 }
 
 /* ==========================================================================
@@ -68,6 +76,62 @@
 @media (max-width: 980px) {
   .mail.reading .mail-back {
     display: inline-flex;
+  }
+}
+
+/* --- collapsible mailbox sidebar (desktop) -------------------------------- */
+.mail-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.mail-side-title {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+/* Slim tab shown in place of the sidebar once collapsed — click to bring it back. */
+.mail-side-expand {
+  align-self: start;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 15px;
+  cursor: pointer;
+  transition: color var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease),
+    background var(--dur-2) var(--ease);
+}
+.mail-side-expand:hover {
+  color: var(--accent);
+  border-color: var(--accent-edge);
+  background: var(--accent-bg);
+}
+/* Collapse is a desktop affordance: hide the sidebar and let the list + reading
+   pane take the width. On phones the sidebar is governed by the responsive rules
+   above (and reading mode already hides it), so the toggle is a no-op there. */
+@media (min-width: 981px) {
+  .mail.side-collapsed {
+    grid-template-columns: auto minmax(300px, 360px) 1fr;
+  }
+  .mail.side-collapsed .mail-side {
+    display: none;
+  }
+}
+@media (max-width: 980px) {
+  .mail-side-head {
+    display: none;
+  }
+  .mail-side-expand {
+    display: none;
   }
 }
 

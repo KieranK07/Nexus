@@ -6,6 +6,14 @@
     <meta name="robots" content="noindex, nofollow" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>NEXUS</title>
+    <!-- Warm the landing robot's heavy assets (scene + vendored Spline WASM) at
+         parse time so they download alongside the app JS + auth check instead of
+         only after the robot mounts — the boot intro is then ready sooner. -->
+    <link rel="preload" as="fetch" href="/robot.splinecode" crossorigin="anonymous" />
+    <link rel="preload" as="fetch" href="/spline/navmesh.wasm" crossorigin="anonymous" />
+    <link rel="preload" as="fetch" href="/spline/process.wasm" crossorigin="anonymous" />
+    <link rel="preload" as="fetch" href="/spline/boolean.wasm" crossorigin="anonymous" />
+    <link rel="preload" as="fetch" href="/spline/ui.wasm" crossorigin="anonymous" />
   </head>
   <body>
     <div id="root"></div>

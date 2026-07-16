@@ -1,29 +1,150 @@
 /* ============================================================================
-   FX — the thin ambient layer that sits over the whole app: a quiet backdrop
-   wash, dark form controls, and consistent accent scrollbars. Depth and motion
-   now live in tokens + shell; this file stays deliberately minimal.
+   FX — the ambient layer that makes the whole app feel alive: drifting aurora
+   light, a perspective-faded grid, CRT scanlines, and accent scrollbars. Four
+   fixed, pointer-transparent layers; real content sits above at z-index 1.
+   Everything degrades to a static wash under prefers-reduced-motion.
    ============================================================================ */
 
 :root {
   color-scheme: dark;
 }
 
-/* A soft, near-invisible accent wash anchored to the top of the page — enough
-   to keep the near-black backdrop from feeling dead, never enough to distract. */
+/* The page base lives on <html>; <body> stays transparent so its two
+   pseudo-elements (aurora + grid/scanlines) can layer between them. */
+html {
+  background: var(--bg);
+}
 body {
-  background:
-    radial-gradient(120% 70% at 50% -10%, rgba(67, 214, 147, 0.045), transparent 60%),
-    radial-gradient(100% 60% at 100% 0%, rgba(106, 168, 226, 0.03), transparent 55%),
-    var(--bg);
-  background-attachment: fixed;
+  background: transparent;
 }
 
-/* keep real content above the wash */
+/* --- Layer 1: aurora — two soft accent blobs drifting on a slow orbit. ----- */
+body::before {
+  content: "";
+  position: fixed;
+  inset: -30vmax;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(42vmax 42vmax at 22% 12%, rgba(67, 214, 147, 0.10), transparent 62%),
+    radial-gradient(38vmax 38vmax at 82% 30%, rgba(98, 217, 247, 0.07), transparent 60%),
+    radial-gradient(34vmax 34vmax at 55% 95%, rgba(157, 140, 255, 0.06), transparent 60%);
+  filter: blur(48px);
+  animation: fx-aurora 42s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes fx-aurora {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(4vmax, -3vmax, 0) scale(1.08);
+  }
+  100% {
+    transform: translate3d(-4vmax, 3vmax, 0) scale(1.02);
+  }
+}
+
+/* --- Layer 2: grid + scanlines + vignette. The grid fades out down the page
+   like a HUD floor; scanlines are 1px and near-invisible — texture, not noise. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    /* vignette pins focus to the middle of the screen */
+    radial-gradient(140% 100% at 50% 30%, transparent 55%, rgba(0, 0, 0, 0.32) 100%),
+    /* scanlines */
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.014) 0 1px, transparent 1px 3px),
+    /* grid */
+    linear-gradient(rgba(125, 145, 175, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(125, 145, 175, 0.05) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+  mask-image: radial-gradient(130% 100% at 50% 0%, black 30%, transparent 90%);
+  -webkit-mask-image: radial-gradient(130% 100% at 50% 0%, black 30%, transparent 90%);
+  animation: fx-grid-pan 90s linear infinite;
+}
+@keyframes fx-grid-pan {
+  from {
+    background-position: 0 0, 0 0, 0 0, 0 0;
+  }
+  to {
+    background-position: 0 0, 0 0, 0 440px, 440px 0;
+  }
+}
+
+/* keep real content above the ambient layers */
 .statusbar,
 .content,
 .auth-wrap {
   position: relative;
   z-index: 1;
+}
+
+/* --- Shared FX keyframes (referenced from shell/console css) --------------- */
+
+/* gradient sweep for text and hairlines */
+@keyframes fx-sweep {
+  from {
+    background-position: 200% 50%;
+  }
+  to {
+    background-position: -200% 50%;
+  }
+}
+
+/* terminal-cursor blink */
+@keyframes fx-blink {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  56%,
+  100% {
+    opacity: 0.15;
+  }
+}
+
+/* SVG polyline draw-in (pathLength=1 on the element) */
+@keyframes fx-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* soft pulse for live indicators */
+@keyframes fx-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(67, 214, 147, 0.45);
+  }
+  60% {
+    box-shadow: 0 0 0 5px rgba(67, 214, 147, 0);
+  }
+}
+
+/* view / card entrance */
+@keyframes fx-view {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::before,
+  body::after {
+    animation: none !important;
+  }
 }
 
 /* --- thin accent scrollbars app-wide --- */

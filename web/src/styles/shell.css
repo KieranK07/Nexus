@@ -11,7 +11,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 100vh;
+  min-height: 100dvh;
   color: var(--muted);
   font-family: var(--mono);
   font-size: var(--fs-label);
@@ -49,10 +49,26 @@
   font-size: 15px;
   letter-spacing: 0.10em;
   color: var(--fg);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+  text-shadow: 0 0 14px rgba(67, 214, 147, 0.25);
+  transition: color var(--dur-2) var(--ease);
+}
+.brand:hover,
+.brand.active {
+  color: var(--accent);
+}
+.brand:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
 }
 .brand .pos {
   color: var(--accent);
   margin-left: 1px;
+  animation: fx-blink 1.3s steps(1) infinite;
 }
 
 /* ticker */
@@ -116,6 +132,8 @@
 .nav-item.active {
   color: var(--accent-strong);
   background: var(--accent-bg);
+  box-shadow: inset 0 0 0 1px var(--accent-edge), var(--glow-accent-soft);
+  text-shadow: 0 0 10px rgba(67, 214, 147, 0.45);
 }
 .nav-item:focus-visible {
   outline: none;
@@ -173,6 +191,10 @@
   max-width: var(--maxw);
   margin: 0 auto;
   padding: var(--space-7) var(--space-6) var(--space-7);
+}
+/* every view slides in on tab switch (views mount fresh on navigation) */
+.content > * {
+  animation: fx-view 280ms var(--ease-out) both;
 }
 @media (max-width: 760px) {
   .content {
@@ -272,8 +294,13 @@
   transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
 .card:hover {
-  border-color: var(--border-strong);
-  box-shadow: var(--elev-2), var(--inset);
+  border-color: var(--accent-edge);
+  box-shadow: var(--elev-2), var(--glow-accent-soft), var(--inset);
+  transform: translateY(-2px);
+}
+.card {
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease),
+    transform var(--dur-3) var(--ease);
 }
 /* gentle staggered boot of the grid */
 .console-col > .card:nth-child(2),
@@ -375,6 +402,7 @@
 .btn:hover:not(:disabled) {
   background: rgba(67, 214, 147, 0.16);
   border-color: var(--accent);
+  box-shadow: var(--glow-accent);
 }
 .btn:active:not(:disabled) {
   transform: translateY(1px);
@@ -630,22 +658,67 @@ code {
   font-size: clamp(40px, 6vw, 60px);
   font-weight: 600;
   line-height: 1.05;
+  color: var(--fg);
 }
-.nw-delta {
+
+/* Hero "Sync" button — a quiet pill that lights up on hover. */
+.nw-sync {
   font-family: var(--mono);
-  font-size: var(--fs-data);
-  margin-top: var(--space-2);
+  font-size: var(--fs-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  padding: 6px 15px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: color var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease),
+    background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+.nw-sync:hover:not(:disabled) {
+  color: var(--accent-strong);
+  border-color: var(--accent-edge);
+  background: var(--accent-bg);
+  box-shadow: var(--glow-accent-soft);
+}
+.nw-sync:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.nw-sync:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/* Delta chip under the total. */
+.nw-delta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: var(--space-3);
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 .nw-delta.pos {
   color: var(--positive);
+  border-color: var(--accent-edge);
+  background: var(--accent-bg);
 }
 .nw-delta.neg {
   color: var(--negative);
+  border-color: var(--negative-edge);
+  background: var(--negative-bg);
 }
 .nw-delta-period {
   color: var(--muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.04em;
 }
 
 /* sparkline */
@@ -658,7 +731,7 @@ code {
 }
 .spark-line {
   fill: none;
-  stroke-width: 1.75;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
   stroke-linejoin: round;
   stroke-linecap: round;
@@ -668,6 +741,20 @@ code {
 }
 .spark-line.down {
   stroke: var(--negative);
+}
+.spark-area {
+  stroke: none;
+}
+.spark-fill-top {
+  stop-color: var(--accent);
+  stop-opacity: 0.22;
+}
+.spark-fill-top.down {
+  stop-color: var(--negative);
+}
+.spark-fill-bot {
+  stop-color: var(--accent);
+  stop-opacity: 0;
 }
 .spark-flat {
   stroke: var(--faint);
@@ -697,21 +784,36 @@ code {
 }
 .nw-hero .spark {
   width: 100%;
-  max-width: 420px;
-  height: 48px;
+  max-width: 100%;
+  height: 56px;
+  margin-top: var(--space-5);
 }
 .nw-breakdown {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-6);
-  margin-top: var(--space-6);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+@media (max-width: 560px) {
+  .nw-breakdown {
+    grid-template-columns: 1fr;
+  }
+}
+.nw-figure {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  transition: border-color var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
+}
+.nw-figure:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
 }
 .nw-figure-val {
   font-size: var(--fs-xl);
   font-weight: 600;
-  margin-top: 4px;
+  margin-top: 6px;
   font-variant-numeric: tabular-nums;
 }
 .nw-panels {
@@ -738,7 +840,13 @@ code {
   gap: var(--space-3);
   padding: var(--space-2) var(--space-2);
   border-radius: var(--radius-sm);
-  transition: background var(--dur-2) var(--ease);
+  border-left: 2px solid transparent;
+  transition: background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+.nw-row:hover {
+  border-left-color: var(--accent);
+  transform: translateX(2px);
 }
 .nw-row-main {
   display: flex;
@@ -803,6 +911,76 @@ code {
   color: var(--negative);
 }
 
+/* financial-markets table — per-stock positions under a brokerage account */
+.mkt {
+  margin: var(--space-1) 0 var(--space-3) var(--space-4);
+  border-left: 2px solid var(--border-strong);
+  padding-left: var(--space-3);
+}
+.mkt-head,
+.mkt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.5rem 4.5rem 6.5rem;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+}
+.mkt-head {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border-faint);
+}
+.mkt-row {
+  border-radius: var(--radius-xs);
+  transition: background var(--dur-1) var(--ease);
+}
+.mkt-row:hover {
+  background: var(--surface-hover);
+}
+.mkt-col-num {
+  text-align: right;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.mkt-col-sym {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mkt-sym {
+  font-family: var(--mono);
+  font-size: var(--fs-data);
+  font-weight: 600;
+  color: var(--fg);
+}
+.mkt-name {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mkt-price {
+  color: var(--fg-soft);
+}
+.mkt-val {
+  color: var(--fg);
+  font-weight: 500;
+}
+.mkt-chg.pos {
+  color: var(--positive);
+}
+.mkt-chg.neg {
+  color: var(--negative);
+}
+.mkt-chg.flat {
+  color: var(--faint);
+}
+
 /* intraday chart */
 .nw-intra {
   position: relative;
@@ -835,9 +1013,20 @@ code {
 }
 .intra-line.up {
   stroke: var(--accent);
+  filter: drop-shadow(0 0 5px rgba(67, 214, 147, 0.55));
 }
 .intra-line.down {
   stroke: var(--negative);
+  filter: drop-shadow(0 0 5px rgba(226, 109, 109, 0.5));
+}
+
+/* pulsing live dot (SimpleFIN SYNCED pill and friends) */
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: fx-pulse 2.2s ease-out infinite;
 }
 .intra-range {
   display: flex;
@@ -857,6 +1046,460 @@ code {
   color: var(--warn);
   text-transform: uppercase;
   letter-spacing: var(--ls-label);
+}
+
+/* ==========================================================================
+   NET WORTH — history graph + range selector, allocation bar, card grid
+   ========================================================================== */
+.nw-hist {
+  margin-top: var(--space-4);
+}
+.nw-hist-chart {
+  height: 120px;
+}
+.nw-hist-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.nw-hist-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* --- hover crosshair (shared by the hero graph + card trend lines) -------- */
+.chart-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.chart-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+.chart-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 2px var(--surface);
+  pointer-events: none;
+}
+.chart-dot.up {
+  background: var(--accent);
+}
+.chart-dot.down {
+  background: var(--negative);
+}
+.chart-tip {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  white-space: nowrap;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elev-2);
+  padding: 3px 8px;
+}
+.chart-tip-val {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.chart-tip-when {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--muted);
+}
+.nw-range {
+  display: flex;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 3px;
+  width: fit-content;
+}
+.nw-range-btn {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: color var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
+}
+.nw-range-btn:hover {
+  color: var(--fg-soft);
+}
+.nw-range-btn.active {
+  color: var(--accent-strong);
+  background: var(--accent-bg);
+  box-shadow: inset 0 0 0 1px var(--accent-edge);
+}
+.nw-range-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.nw-alloc {
+  margin-top: var(--space-5);
+}
+.alloc-bar {
+  display: flex;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+}
+.alloc-seg {
+  height: 100%;
+  transition: width var(--dur-3) var(--ease);
+}
+.alloc-seg.inv {
+  background: linear-gradient(90deg, var(--accent-dim), var(--accent));
+}
+.alloc-seg.liq {
+  background: var(--accent2);
+  opacity: 0.5;
+}
+.alloc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.alloc-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.alloc-item b {
+  color: var(--fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.alloc-item b.neg {
+  color: var(--negative);
+}
+.alloc-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+.alloc-dot.inv {
+  background: var(--accent);
+}
+.alloc-dot.liq {
+  background: var(--accent2);
+  opacity: 0.7;
+}
+.alloc-dot.liab {
+  background: var(--negative);
+}
+
+/* Section band: a header row over a responsive wrapping card grid. */
+.nw-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.nw-section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.nw-section-spacer {
+  flex: 1;
+}
+.nw-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: var(--space-4);
+}
+/* Carousel variant (stocks): one horizontal-scroll row of fixed-width cards with
+   snap points, instead of a wrapping grid. */
+.nw-cards.nw-carousel {
+  display: flex;
+  grid-template-columns: none;
+  overflow-x: auto;
+  gap: var(--space-4);
+  padding-bottom: var(--space-2);
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+}
+.nw-cards.nw-carousel > * {
+  flex: 0 0 auto;
+  width: 230px;
+  scroll-snap-align: start;
+}
+.nw-empty,
+.nw-card-form {
+  grid-column: 1 / -1;
+}
+.nw-empty {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  padding: var(--space-2);
+}
+
+/* Universal card shell for both stock + account cards. */
+.nw-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 118px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  box-shadow: var(--elev-1), var(--inset);
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease),
+    transform var(--dur-3) var(--ease);
+}
+.nw-card:hover {
+  border-color: var(--accent-edge);
+  box-shadow: var(--elev-2), var(--glow-accent-soft), var(--inset);
+  transform: translateY(-2px);
+}
+.nw-card-actions {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease);
+}
+.nw-card:hover .nw-card-actions {
+  opacity: 1;
+}
+
+/* --- stock card ----------------------------------------------------------- */
+.sc-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.sc-ticker {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: var(--fs-lg);
+  letter-spacing: 0.02em;
+  color: var(--fg);
+}
+.sc-chg {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+.sc-chg.up {
+  color: var(--positive);
+  background: var(--positive-bg);
+}
+.sc-chg.down {
+  color: var(--negative);
+  background: var(--negative-bg);
+}
+.sc-name {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc-price {
+  margin-top: var(--space-2);
+  font-family: var(--mono);
+  font-size: var(--fs-base);
+  color: var(--fg-soft);
+  font-variant-numeric: tabular-nums;
+}
+.sc-price.muted,
+.sc-val.muted {
+  color: var(--faint);
+}
+.sc-trend {
+  flex: 1;
+  min-height: 28px;
+  max-height: 46px;
+  margin-top: var(--space-3);
+}
+.sc-trend-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.sc-trend-line {
+  fill: none;
+  stroke-width: 1.75;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.sc-trend-line.up {
+  stroke: var(--accent);
+  filter: drop-shadow(0 0 4px rgba(67, 214, 147, 0.4));
+}
+.sc-trend-line.down {
+  stroke: var(--negative);
+  filter: drop-shadow(0 0 4px rgba(226, 109, 109, 0.35));
+}
+.sc-trend-area {
+  stroke: none;
+  opacity: 0.16;
+}
+.sc-trend-area.up {
+  fill: var(--accent);
+}
+.sc-trend-area.down {
+  fill: var(--negative);
+}
+.sc-trend-empty {
+  height: 100%;
+  min-height: 40px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.sc-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-faint);
+}
+.sc-sub {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc-val {
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: var(--fs-data);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- account card --------------------------------------------------------- */
+.ac-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.ac-inst {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ac-badge {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.ac-badge.cash {
+  color: var(--accent-strong);
+  border-color: var(--accent-edge);
+  background: var(--accent-bg);
+}
+.ac-badge.liability {
+  color: var(--negative);
+  border-color: var(--negative-edge);
+  background: var(--negative-bg);
+}
+.ac-name {
+  margin-top: var(--space-3);
+  color: var(--fg);
+  font-size: var(--fs-data);
+  font-weight: 600;
+}
+.ac-mask {
+  margin-top: 2px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+}
+.ac-bal {
+  margin-top: auto;
+  padding-top: var(--space-3);
+  font-family: var(--mono);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.ac-bal.neg {
+  color: var(--negative);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nw-card,
+  .alloc-seg {
+    transition: none;
+  }
+  .nw-card:hover {
+    transform: none;
+  }
 }
 
 /* ==========================================================================
@@ -1206,8 +1849,23 @@ progress.hbar::-moz-progress-bar {
 @media (prefers-reduced-motion: reduce) {
   .card,
   .greeting,
-  .form {
+  .form,
+  .content > *,
+  .statusbar::after,
+  .brand .pos,
+  .nw-total-lg,
+  .spark-line,
+  .intra-line,
+  .live-dot {
     animation: none !important;
+  }
+  .spark-line,
+  .intra-line {
+    stroke-dashoffset: 0;
+  }
+  .card:hover,
+  .nw-row:hover {
+    transform: none;
   }
 }
 
@@ -1220,6 +1878,14 @@ progress.hbar::-moz-progress-bar {
    strip feels cramped in use.
    ========================================================================== */
 @media (max-width: 640px) {
+  /* The bar wraps to two rows here (brand+clock, then the nav strip), so it's
+     taller than the desktop --bar-h. Correct the token to the real wrapped
+     height so every full-height view (console, mail, calendar, memory graph)
+     that sizes off calc(100dvh - var(--bar-h) - …) fits instead of overflowing.
+     ponytail: measured constant. Bump if the bar's contents change height. */
+  :root {
+    --bar-h: 96px;
+  }
   .statusbar {
     height: auto;
   }

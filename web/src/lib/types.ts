@@ -103,6 +103,45 @@ export interface Balance {
   updatedAt: string;
 }
 
+// One security position inside a brokerage account (mirrors PlaidHolding).
+export interface PlaidHolding {
+  ticker: string;
+  name: string;
+  qty: string;
+  price: string;
+  value: string;
+  valueCents: number;
+  change: string;
+  changePct: string;
+  changePos: boolean;
+  hasChange: boolean;
+}
+
+// One Plaid-linked account (mirrors PlaidAccount). kind is "cash" or
+// "liability"; the server folds these into the headline totals. Brokerage
+// accounts (e.g. Robinhood) also carry per-stock holdings.
+export interface PlaidAccount {
+  id: string;
+  institution: string;
+  name: string;
+  mask: string;
+  kind: "cash" | "liability";
+  currency: string;
+  balanceCents: number;
+  balance: string;
+  syncedAt: string;
+  holdings?: PlaidHolding[];
+}
+
+export interface PlaidStatus {
+  enabled: boolean; // credentials configured → Link can be offered
+  environment: string; // sandbox | production
+  connected: boolean; // at least one linked bank
+  lastSyncAt: string;
+  lastError: string;
+  accounts: PlaidAccount[];
+}
+
 // Full payload for the dedicated NET WORTH tab (mirrors summaryResponse).
 export interface NetWorthSummary {
   total: string;
@@ -124,4 +163,5 @@ export interface NetWorthSummary {
   equityLive: boolean;
   holdings: HoldingValue[];
   balances: Balance[];
+  plaid: PlaidStatus;
 }

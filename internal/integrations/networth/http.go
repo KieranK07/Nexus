@@ -45,6 +45,7 @@ type summaryResponse struct {
 	EquityLive       bool           `json:"equityLive"`
 	Holdings         []HoldingValue `json:"holdings"`
 	Balances         []Balance      `json:"balances"`
+	Plaid            plaidStatus    `json:"plaid"`
 }
 
 func (m *Module) handleSummary(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +73,7 @@ func (m *Module) handleSummary(w http.ResponseWriter, r *http.Request) {
 		EquityLive:       m.pricer.equityConfigured(),
 		Holdings:         st.holdings,
 		Balances:         st.balances,
+		Plaid:            st.plaid,
 	}
 	if st.hasDelta {
 		resp.Delta30dCents = st.totals.TotalCents - st.baseCents
@@ -242,9 +244,33 @@ func (m *Module) handleChart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "ticker and type=equity|crypto required"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	// A range other than 1d returns the daily-close series (Stooq/CoinGecko), so
+	// the card trend lines work regardless of market hours or an equity key.
+	if rng := r.URL.Query().Get("range"); rng != "" && rng != "1d" {
+		pts := m.hist.rangePoints(ctx, ticker, typ, parseRange(rng))
+		writeJSON(w, http.StatusOK, ChartResponse{Points: pts, NoData: len(pts) == 0})
+		return
+	}
 	writeJSON(w, http.StatusOK, m.charts.fetch(ctx, ticker, typ))
+}
+
+// handleHistory returns the net-worth series over the requested range, rebuilt
+// from historical prices (see history.go).
+func (m *Module) handleHistory(w http.ResponseWriter, r *http.Request) {
+	rng := parseRange(r.URL.Query().Get("range"))
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	pts, meta, err := m.history(ctx, rng)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not build history"})
+		return
+	}
+	if pts == nil {
+		pts = []ChartPoint{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"range": rng.key, "points": pts, "meta": meta})
 }
 
 // idParam parses the {id} URL parameter, writing a 400 and returning false on

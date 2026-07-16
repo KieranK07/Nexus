@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { terminalWSURL } from "../lib/api";
+import { terminalWSURL, getChatLog } from "../lib/api";
 import { Select } from "./Select";
 import { Markdown } from "./Markdown";
 
@@ -30,6 +30,8 @@ type TextItem = {
   text: string;
   skey?: string; // streaming key `${msgId}:${blockIndex}` while tokens arrive
   streaming?: boolean; // true → show the live cursor
+  thinking?: boolean; // extended-thinking block → render as a "Thought" indicator
+  thinkTokens?: number; // reasoning-token estimate (thinking text itself is redacted)
 };
 type Item = TextItem | ToolItem;
 
@@ -70,7 +72,25 @@ const uid = () => `i${++uidSeq}`;
 
 type Attachment = { name: string; mediaType: string; data: string; isImage: boolean };
 
-export function ChatPane({ dir, active }: { dir: string; active: boolean }) {
+export type { Status as ChatStatus };
+
+export function ChatPane({
+  dir,
+  active,
+  cont = false,
+  resume,
+  loadId,
+  onStatus,
+  onSession,
+}: {
+  dir: string;
+  active: boolean;
+  cont?: boolean;
+  resume?: string; // reopen a specific past conversation (claude --resume)
+  loadId?: string; // preload this conversation's transcript for display
+  onStatus?: (s: Status) => void;
+  onSession?: (id: string) => void; // fires with the live session id (for persistence)
+}) {
   const [items, setItems] = useState<Item[]>([]);
   const [commands, setCommands] = useState<Cmd[]>([]);
   const [status, setStatus] = useState<Status>({
@@ -84,6 +104,7 @@ export function ChatPane({ dir, active }: { dir: string; active: boolean }) {
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [acIndex, setAcIndex] = useState(0);
+  const [gen, setGen] = useState(0); // bump to drop the socket and start a fresh session
   const wsRef = useRef<WebSocket | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true); // is the scroll view pinned to the bottom?
@@ -100,14 +121,49 @@ export function ChatPane({ dir, active }: { dir: string; active: boolean }) {
   const control = (subtype: string, extra: Record<string, unknown> = {}) =>
     sendRaw({ type: "control_request", request_id: uid(), request: { subtype, ...extra } });
 
+  // Preload a past conversation's transcript (opening from history / restored on
+  // reload) so its messages render before the resumed session goes live.
   useEffect(() => {
-    const ws = new WebSocket(terminalWSURL(dir, "chat"));
+    if (!loadId) return;
+    let cancelled = false;
+    getChatLog(dir, loadId)
+      .then((text) => !cancelled && setItems(parseTranscript(text)))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [dir, loadId]);
+
+  const onSessionRef = useRef(onSession);
+  onSessionRef.current = onSession;
+
+  useEffect(() => {
+    const ws = new WebSocket(terminalWSURL(dir, "chat", false, cont, undefined, resume));
     wsRef.current = ws;
     ws.onopen = () => ws.send(JSON.stringify({ type: "control_request", request_id: uid(), request: { subtype: "initialize" } }));
-    ws.onmessage = (ev) => handleEvent(String(ev.data), setItems, setStatus, setCommands, streamRef.current);
+    ws.onmessage = (ev) =>
+      handleEvent(String(ev.data), setItems, setStatus, setCommands, streamRef.current, onSessionRef.current);
     ws.onclose = () => setStatus((s) => ({ ...s, busy: false, ended: true }));
     return () => ws.close();
-  }, [dir]);
+  }, [dir, cont, gen, resume]);
+
+  // Lift status to the parent so the session rail + monitor can show live model,
+  // context and state for this session even while it's backgrounded. onStatus is
+  // held in a ref so a new callback identity each parent render can't loop us —
+  // we only fire when status itself changes.
+  const onStatusRef = useRef(onStatus);
+  onStatusRef.current = onStatus;
+  useEffect(() => onStatusRef.current?.(status), [status]);
+
+  // clear = drop the current claude process and spawn a fresh one (empty context).
+  const clear = () => {
+    setItems([]);
+    setStatus((s) => ({ ...s, contextPct: null, ended: false, busy: false }));
+    streamRef.current = { msgId: "", streamed: new Set() };
+    setGen((g) => g + 1);
+  };
+  // openSlash seeds the composer with "/" so the existing autocomplete opens.
+  const openSlash = () => setDraft("/");
 
   // Stick to the bottom only when the user is already there — never yank them up
   // mid-read or while they're expanding a tool card.
@@ -211,6 +267,8 @@ export function ChatPane({ dir, active }: { dir: string; active: boolean }) {
         onModel={setModel}
         onMode={cycleMode}
         onInterrupt={interrupt}
+        onSlash={openSlash}
+        onClear={clear}
       />
 
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
@@ -228,7 +286,11 @@ export function ChatPane({ dir, active }: { dir: string; active: boolean }) {
         )}
         {items.map((it) =>
           it.kind === "text" ? (
-            <MessageBubble key={it.uid} role={it.role} text={it.text} streaming={it.streaming} />
+            it.thinking ? (
+              <ThinkingBlock key={it.uid} text={it.text} streaming={it.streaming} tokens={it.thinkTokens} />
+            ) : (
+              <MessageBubble key={it.uid} role={it.role} text={it.text} streaming={it.streaming} />
+            )
           ) : (
             <ToolCard key={it.uid} tool={it} />
           ),
@@ -325,6 +387,7 @@ function handleEvent(
   setStatus: React.Dispatch<React.SetStateAction<Status>>,
   setCommands: React.Dispatch<React.SetStateAction<Cmd[]>>,
   stream: { msgId: string; streamed: Set<string> },
+  onSession?: (id: string) => void,
 ) {
   let ev: any;
   try {
@@ -336,6 +399,7 @@ function handleEvent(
   switch (ev.type) {
     case "system":
       if (ev.subtype === "init") {
+        if (ev.session_id) onSession?.(ev.session_id); // for tab persistence / resume
         if (ev.model) setStatus((s) => ({ ...s, model: ev.model }));
         if (ev.permissionMode) setStatus((s) => ({ ...s, mode: ev.permissionMode }));
         if (Array.isArray(ev.slash_commands)) setCommands((c) => (c.length ? c : normalizeCmds(ev.slash_commands)));
@@ -356,14 +420,25 @@ function handleEvent(
       if (!e) return;
       if (e.type === "message_start") {
         stream.msgId = e.message?.id ?? "";
-      } else if (e.type === "content_block_start" && e.content_block?.type === "text") {
+      } else if (e.type === "content_block_start" && (e.content_block?.type === "text" || e.content_block?.type === "thinking")) {
+        const thinking = e.content_block.type === "thinking";
         const skey = `${stream.msgId}:${e.index}`;
         stream.streamed.add(stream.msgId);
-        setItems((prev) => [...prev, { kind: "text", uid: uid(), role: "assistant", text: "", skey, streaming: true }]);
-      } else if (e.type === "content_block_delta" && e.delta?.type === "text_delta") {
+        setItems((prev) => [...prev, { kind: "text", uid: uid(), role: "assistant", text: "", skey, streaming: true, thinking }]);
+      } else if (e.type === "content_block_delta" && (e.delta?.type === "text_delta" || e.delta?.type === "thinking_delta")) {
+        // signature_delta (thinking signatures) carries no display text and is ignored.
+        // thinking_delta on the subscription redacts the reasoning text (thinking:""),
+        // exposing only a running estimated_tokens count — surface that as progress.
         const skey = `${stream.msgId}:${e.index}`;
-        const chunk = e.delta.text ?? "";
-        setItems((prev) => prev.map((it) => (it.kind === "text" && it.skey === skey ? { ...it, text: it.text + chunk } : it)));
+        const chunk = e.delta.text ?? e.delta.thinking ?? "";
+        const est = typeof e.delta.estimated_tokens === "number" ? e.delta.estimated_tokens : undefined;
+        setItems((prev) =>
+          prev.map((it) =>
+            it.kind === "text" && it.skey === skey
+              ? { ...it, text: it.text + chunk, thinkTokens: est ?? it.thinkTokens }
+              : it,
+          ),
+        );
       } else if (e.type === "content_block_stop") {
         const skey = `${stream.msgId}:${e.index}`;
         setItems((prev) => prev.map((it) => (it.kind === "text" && it.skey === skey ? { ...it, streaming: false } : it)));
@@ -384,6 +459,8 @@ function handleEvent(
         for (const b of blocks) {
           if (b.type === "text" && b.text?.trim()) {
             if (!streamedText) next.push({ kind: "text", uid: uid(), role: "assistant", text: b.text });
+          } else if (b.type === "thinking" && b.thinking?.trim()) {
+            if (!streamedText) next.push({ kind: "text", uid: uid(), role: "assistant", text: b.thinking, thinking: true });
           } else if (b.type === "tool_use") {
             next.push({ kind: "tool", uid: uid(), id: b.id, name: b.name, input: b.input });
           }
@@ -448,6 +525,51 @@ function handleEvent(
   }
 }
 
+// parseTranscript folds a stored session transcript (newline-delimited JSON, one
+// record per line) into the same Item[] the live stream produces, so a reopened
+// conversation renders exactly like a live one. User turns wrapped in <...> tags
+// (system reminders, command metadata) are skipped so they don't show as prompts.
+function parseTranscript(text: string): Item[] {
+  const items: Item[] = [];
+  const userText = (t: string) => {
+    const s = t.trim();
+    if (s && !s.startsWith("<")) items.push({ kind: "text", uid: uid(), role: "user", text: t });
+  };
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let rec: any;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (rec.type === "user") {
+      const c = rec.message?.content;
+      if (typeof c === "string") userText(c);
+      else if (Array.isArray(c)) {
+        for (const b of c) {
+          if (b?.type === "text" && b.text) userText(b.text);
+          else if (b?.type === "tool_result") {
+            const idx = items.findIndex((it) => it.kind === "tool" && (it as ToolItem).id === b.tool_use_id);
+            if (idx >= 0) {
+              const t = items[idx] as ToolItem;
+              items[idx] = { ...t, result: blockText(b.content), isError: !!b.is_error };
+            }
+          }
+        }
+      }
+    } else if (rec.type === "assistant") {
+      for (const b of rec.message?.content ?? []) {
+        if (b?.type === "text" && b.text?.trim()) items.push({ kind: "text", uid: uid(), role: "assistant", text: b.text });
+        else if (b?.type === "thinking" && b.thinking?.trim())
+          items.push({ kind: "text", uid: uid(), role: "assistant", text: b.thinking, thinking: true });
+        else if (b?.type === "tool_use") items.push({ kind: "tool", uid: uid(), id: b.id, name: b.name, input: b.input });
+      }
+    }
+  }
+  return items;
+}
+
 function normalizeCmds(raw: any[]): Cmd[] {
   return raw
     .map((c) => {
@@ -493,12 +615,16 @@ function StatusRail({
   onModel,
   onMode,
   onInterrupt,
+  onSlash,
+  onClear,
 }: {
   status: Status;
   dir: string;
   onModel: (id: string) => void;
   onMode: () => void;
   onInterrupt: () => void;
+  onSlash: () => void;
+  onClear: () => void;
 }) {
   return (
     <div className="rail">
@@ -520,6 +646,13 @@ function StatusRail({
 
       <button type="button" className="rail-chip mono" onClick={onMode} title="Permission mode — ⇧⇥ to cycle">
         {MODE_LABEL[status.mode]}
+      </button>
+
+      <button type="button" className="rail-icon" onClick={onSlash} title="Slash commands & skills" disabled={status.ended}>
+        /
+      </button>
+      <button type="button" className="rail-icon" onClick={onClear} title="Clear context — start a fresh session">
+        ⟳
       </button>
 
       <Readout
@@ -574,6 +707,48 @@ function MessageBubble({ role, text, streaming }: { role: "user" | "assistant"; 
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+// ThinkingBlock renders an extended-thinking block. On the Pro/Max subscription
+// the reasoning text is redacted (the stream sends thinking:"" plus an
+// estimated_tokens count), so with no text we show a compact "Thinking… → Thought"
+// status with that estimate. If real thinking text is ever present, it renders as
+// a collapsible body (live while streaming, auto-collapsed once done).
+function ThinkingBlock({ text, streaming, tokens }: { text: string; streaming?: boolean; tokens?: number }) {
+  const hasText = text.trim().length > 0;
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    setOpen(!!streaming && hasText);
+  }, [streaming, hasText]);
+
+  const label = streaming ? "Thinking" : "Thought";
+  const count = tokens ? ` · ${tokens} tokens` : "";
+
+  return (
+    <div className={`think ${open ? "open" : ""}`}>
+      <button
+        type="button"
+        className="think-head"
+        onClick={() => hasText && setOpen((o) => !o)}
+        disabled={!hasText}
+      >
+        <span className="think-glyph">✦</span>
+        <span className="think-label">
+          {label}
+          {streaming ? "…" : ""}
+          {count}
+        </span>
+        {streaming && !hasText && <span className="think-live" />}
+        {hasText && <span className="think-caret">{open ? "▾" : "▸"}</span>}
+      </button>
+      {open && hasText && (
+        <div className="think-body">
+          {text}
+          {streaming && <span className="caret" />}
+        </div>
+      )}
     </div>
   );
 }

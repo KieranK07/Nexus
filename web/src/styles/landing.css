@@ -1,0 +1,514 @@
+/* ============================================================================
+   LANDING — the post-login front door. A greeting hero, a hero CONSOLE tile,
+   and a grid of live stat tiles that deep-link into each tab. Matches the
+   console design language: frosted panels, emerald accent, serif greeting.
+   ============================================================================ */
+
+.landing {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4) var(--space-7);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.landing-hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-height: 340px;
+  background: linear-gradient(135deg, var(--surface-2), var(--surface));
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-2), var(--inset);
+  padding: var(--space-6);
+  overflow: hidden;
+}
+/* Legibility scrim: opaque under the text on the left, fading to clear on the
+   right where the robot shows through. Sits above the robot, below the text. */
+.landing-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--surface-2) 24%, transparent 72%);
+}
+.landing-hero-text {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-3);
+  max-width: 58%;
+}
+/* The self-hosted Spline robot, bled into the hero and anchored to the right so
+   it reads as part of the panel rather than a boxed-in tile. Its left edge is
+   masked to a soft fade; it tracks the cursor across the window. */
+.landing-robot {
+  position: absolute;
+  z-index: 0;
+  top: -6%;
+  right: -4%;
+  /* Feet rest on the hero card's lower edge — no negative bottom, so his legs
+     don't poke through the panel while the intro's overflow is open. */
+  bottom: 0;
+  width: min(68%, 600px);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 34%);
+  mask-image: linear-gradient(90deg, transparent, #000 34%);
+}
+.robot-canvas,
+.landing-robot canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+.robot-loading {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 60% at 60% 40%, var(--accent-bg), transparent 70%);
+  animation: robot-pulse 1.6s var(--ease) infinite;
+}
+@keyframes robot-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.7; }
+}
+.robot-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  text-align: center;
+}
+.robot-fallback-glyph {
+  font-size: var(--fs-2xl);
+  color: var(--faint);
+}
+.robot-fallback-msg {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  word-break: break-word;
+}
+
+@media (max-width: 720px) {
+  .landing-hero {
+    min-height: 300px;
+    align-items: flex-end;
+  }
+  .landing-hero-text {
+    max-width: 100%;
+  }
+  /* On narrow screens the robot fills the width behind the text; the scrim
+     flips to a vertical fade so the greeting stays readable at the bottom. */
+  .landing-robot {
+    top: -8%;
+    right: 0;
+    left: 0;
+    bottom: auto;
+    width: 100%;
+    height: 62%;
+    opacity: 0.6;
+    -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent);
+    mask-image: linear-gradient(180deg, #000 55%, transparent);
+  }
+  .landing-hero::before {
+    background: linear-gradient(0deg, var(--surface-2) 32%, transparent 88%);
+  }
+  /* Narrow viewport: lift the ring into the upper part of the screen so it
+     frames the robot's HEAD, instead of a viewport-centred ring whose top half
+     hides behind the robot (leaving only a bottom arc). The halo is a fixed
+     viewport overlay: align it to the top (grid) + a small top pad so the ring
+     sits high, and drop the scale bloom on phones so the ring can't drift while
+     the halo scales. */
+  .boot-halo {
+    place-items: start center;
+    padding-top: 6vh;
+    transform: none;
+  }
+  .app.booting .boot-halo {
+    transform: none;
+  }
+  .boot-halo-ring {
+    width: min(72vh, 90vw);
+    height: min(72vh, 90vw);
+  }
+}
+.landing-greet {
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 500;
+  font-size: var(--fs-hero);
+  color: var(--fg);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+.landing-sub {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0;
+}
+
+/* --- Tiles: shared frosted-panel button ---------------------------------- */
+.landing-tile {
+  position: relative;
+  text-align: left;
+  background: var(--surface-glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-1), var(--inset);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease),
+    box-shadow var(--dur-2) var(--ease), opacity 0.85s var(--ease);
+}
+.landing-tile:hover {
+  border-color: var(--accent-edge);
+  transform: translateY(-2px);
+  box-shadow: var(--elev-2), var(--glow-accent-soft);
+}
+.landing-tile:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/* --- Hero CONSOLE tile ---------------------------------------------------- */
+.tile-console {
+  gap: var(--space-3);
+  background: linear-gradient(135deg, var(--surface-2), var(--surface));
+  border-color: var(--border-strong);
+}
+.tile-console-mark {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-family: var(--mono);
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  letter-spacing: var(--ls-wide);
+  color: var(--fg);
+}
+.tile-console-prompt {
+  color: var(--accent);
+  text-shadow: var(--glow-accent);
+}
+.tile-console-sub {
+  font-size: var(--fs-base);
+  color: var(--fg-soft);
+}
+.tile-go {
+  position: absolute;
+  top: var(--space-5);
+  right: var(--space-5);
+  font-size: var(--fs-xl);
+  color: var(--muted);
+  transition: transform var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+.tile-console:hover .tile-go {
+  color: var(--accent);
+  transform: translateX(4px);
+}
+
+/* --- Stat grid ------------------------------------------------------------ */
+.landing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-4);
+}
+.tile-label {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--ls-label);
+  color: var(--muted);
+}
+.tile-big {
+  font-family: var(--mono);
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  color: var(--fg);
+  line-height: 1.1;
+}
+.tile-mid {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-lg);
+  color: var(--fg);
+  font-weight: 500;
+}
+.tile-meta {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.tile-muted {
+  font-size: var(--fs-base);
+  color: var(--faint);
+}
+.tile-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.tile-delta {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+}
+.tile-delta.pos {
+  color: var(--positive);
+  background: var(--positive-bg);
+}
+.tile-delta.neg {
+  color: var(--negative);
+  background: var(--negative-bg);
+}
+.tile-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+}
+.tile-dot.on {
+  background: var(--accent);
+  box-shadow: var(--glow-accent);
+}
+.tile-dot.off {
+  background: var(--faint);
+}
+.landing-tile .spark {
+  width: 96px;
+  height: 28px;
+}
+
+/* --- Quick chips for the rest --------------------------------------------- */
+.landing-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.landing-chip {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--ls-label);
+  color: var(--fg-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: var(--space-2) var(--space-4);
+  cursor: pointer;
+  transition: border-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+}
+.landing-chip:hover {
+  border-color: var(--accent-edge);
+  color: var(--fg);
+}
+.landing-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-tile,
+  .tile-go {
+    transition: none;
+  }
+  .landing-tile:hover {
+    transform: none;
+  }
+}
+
+/* ============================================================================
+   BOOT INTRO — first load only. A blank dark screen the robot loads onto, big
+   and centered; after a beat (Dashboard.tsx `booting`, driven by Spline's
+   onLoad) the robot flies to its hero spot while the rest of the homepage fades
+   up. The robot's move is a measured FLIP transform set in LandingView; this
+   sheet just hides everything-but-the-robot during the hold and frees the robot
+   from the hero's clip + stacking so it can fill the screen. Single robot
+   instance — no second Spline.
+   ============================================================================ */
+.boot-blank {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  z-index: 1;
+}
+
+/* Boot halo — the NEXUS loading ring + wordmark, centered on the viewport and
+   sitting BEHIND the robot (which is z-index 60 during the intro) so it reads as
+   a glowing ring the robot is encircled by / rises out of. Visible only while
+   `.app.booting`; fades out with the robot's flight home. pointer-events none —
+   purely decorative. */
+@keyframes loader-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.boot-halo {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 0;
+  /* Off-state is scaled up: when the intro ends the ring blooms outward as it
+     fades — a shockwave the robot leaves behind on his way to the hero. */
+  transform: scale(1.45);
+  transition: opacity 0.7s var(--ease), transform 0.9s var(--ease);
+}
+.app.booting .boot-halo {
+  opacity: 1;
+  transform: scale(1);
+}
+.boot-halo-ring {
+  width: min(64vh, 64vw);
+  height: min(64vh, 64vw);
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-right-color: var(--accent2);
+  box-shadow: 0 0 60px rgba(67, 214, 147, 0.14);
+}
+/* Spin only while the intro runs — no perpetual off-screen animation after. */
+.app.booting .boot-halo-ring {
+  animation: loader-spin 3.6s linear infinite;
+}
+/* The wordmark: a separate fixed overlay ABOVE the robot (z 70 > robot's 60) so
+   NEXUS reads in front of both the ring and the robot. Own fade — it doesn't
+   inherit the halo's scale-bloom, so the text stays crisp and put. */
+.boot-brand {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  align-items: end;
+  justify-items: center;
+  padding-bottom: 15vh;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.7s var(--ease);
+  font-family: var(--mono);
+  font-weight: 600;
+  font-size: var(--fs-lg);
+  letter-spacing: 0.45em;
+  color: var(--fg);
+  text-shadow: 0 0 18px rgba(67, 214, 147, 0.35);
+}
+.app.booting .boot-brand {
+  opacity: 1;
+}
+.boot-halo-cursor {
+  color: var(--accent);
+  margin-left: 1px;
+}
+.app.booting .boot-halo-cursor {
+  animation: fx-blink 1.1s steps(1) infinite;
+}
+
+/* Block the still-hidden UI from being clicked through during the intro — the
+   panels are opacity:0 but otherwise live, so without this a click lands on a
+   tile/nav item before the homepage has arrived. (Skip is handled by a window
+   pointerdown listener in Dashboard, so the robot keeps tracking the cursor —
+   no overlay sits over him.) */
+.app.booting .statusbar,
+.app.booting .landing > :not(.landing-hero),
+.app.booting .landing-hero-text {
+  pointer-events: none;
+}
+
+/* During the hold only the robot shows; everything else fades up when the intro
+   ends. The hero card sheds its frame and clip so the robot floats on black. */
+.app.booting .statusbar,
+.app.booting .landing > :not(.landing-hero),
+.app.booting .landing-hero-text,
+.app.booting .landing-hero::before {
+  opacity: 0;
+}
+.app.booting .landing-hero {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+/* Full robot on the blank screen (drop the hero edge-fade), lifted above the
+   still-hidden layers. It stays invisible until its scene has loaded (robot-in),
+   then fades up — so the intro never shows the blown-up loading placeholder. */
+.app.booting .landing-robot {
+  z-index: 60;
+  opacity: 0;
+  transition: opacity 0.6s var(--ease);
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.app.booting .landing-robot.robot-in {
+  opacity: 1;
+}
+.landing-hero::before {
+  transition: opacity 0.85s var(--ease);
+}
+.statusbar,
+.landing-hero-text,
+.landing-grid,
+.landing-quick {
+  transition: opacity 0.85s var(--ease), transform 0.85s var(--ease);
+}
+/* Choreographed release: panels rise + fade up in a staggered cascade while the
+   robot flies home and the halo blooms — the status bar drops in from the top. */
+.landing-hero-text {
+  transition-delay: 0.1s;
+}
+.landing-grid {
+  transition-delay: 0.3s;
+}
+.landing-quick {
+  transition-delay: 0.42s;
+}
+.app.booting .statusbar {
+  transform: translateY(-8px);
+}
+.app.booting .landing-hero-text {
+  transform: translateY(14px);
+}
+.app.booting .landing-grid {
+  transform: translateY(22px);
+}
+.app.booting .landing-quick {
+  transform: translateY(26px);
+}
+.landing-hero {
+  transition: background 0.85s var(--ease), border-color 0.85s var(--ease),
+    box-shadow 0.85s var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .statusbar,
+  .landing-hero-text,
+  .landing-grid,
+  .landing-quick {
+    transition: opacity 0.4s var(--ease);
+    transition-delay: 0s;
+  }
+  .app.booting .statusbar,
+  .app.booting .landing-hero-text,
+  .app.booting .landing-grid,
+  .app.booting .landing-quick {
+    transform: none;
+  }
+  .boot-halo {
+    transform: none;
+    transition: opacity 0.4s var(--ease);
+  }
+}

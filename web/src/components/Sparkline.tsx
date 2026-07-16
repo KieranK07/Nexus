@@ -26,10 +26,20 @@ export function Sparkline({ data }: { data: number[] }) {
     })
     .join(" ");
   const up = data[data.length - 1] >= data[0];
+  // Close the line down to the baseline for a soft gradient area fill.
+  const area = `${pad},${h} ${points} ${w - pad},${h}`;
+  const tone = up ? "up" : "down";
 
   return (
     <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={points} className={up ? "spark-line up" : "spark-line down"} />
+      <defs>
+        <linearGradient id="spark-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" className={"spark-fill-top " + tone} />
+          <stop offset="100%" className="spark-fill-bot" />
+        </linearGradient>
+      </defs>
+      <polygon points={area} className="spark-area" fill="url(#spark-fill)" />
+      <polyline points={points} className={"spark-line " + tone} />
     </svg>
   );
 }

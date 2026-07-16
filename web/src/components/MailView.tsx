@@ -37,6 +37,7 @@ export function MailView({ csrf }: { csrf?: string }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [msg, setMsg] = useState<MailMessage | null>(null);
   const [compose, setCompose] = useState<Compose | null>(null);
+  const [sideOpen, setSideOpen] = useState(true); // mailbox sidebar (desktop collapse)
 
   const load = useCallback((query: string) => {
     setLoading(true);
@@ -101,8 +102,24 @@ export function MailView({ csrf }: { csrf?: string }) {
   };
 
   return (
-    <div className={"mail" + (reading ? " reading" : "")}>
+    <div className={"mail" + (reading ? " reading" : "") + (sideOpen ? "" : " side-collapsed")}>
+      {!sideOpen && (
+        <button
+          type="button"
+          className="mail-side-expand"
+          onClick={() => setSideOpen(true)}
+          title="Show mailboxes"
+        >
+          ☰
+        </button>
+      )}
       <aside className="mail-side">
+        <div className="mail-side-head">
+          <span className="mail-side-title">Mailboxes</span>
+          <button type="button" className="icon-btn" onClick={() => setSideOpen(false)} title="Collapse mailboxes">
+            ‹
+          </button>
+        </div>
         <button type="button" className="btn mail-compose" onClick={() => setCompose({ to: "", subject: "", body: "" })}>
           ✎ Compose
         </button>

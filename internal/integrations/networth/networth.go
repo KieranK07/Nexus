@@ -9,8 +9,11 @@ package networth
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -29,6 +32,7 @@ type Deps struct {
 	Cipher        *crypto.Cipher
 	FinnhubKey    string
 	TwelveDataKey string
+	Plaid         PlaidDeps
 }
 
 // Module implements integrations.Module and integrations.Scheduler.
@@ -36,8 +40,20 @@ type Module struct {
 	store  *store
 	pricer *pricer
 	charts *chartFetcher
+	hist   *histFetcher
 	mail   *bankMail
+	plaid  *plaidClient
 	audit  *audit.Logger
+
+	// cached Plaid data for history reconstruction, refreshed on histTTL: the
+	// earliest investment buy date per ticker (to zero a holding before it was
+	// owned) and the cash/liability transactions (to move bank balances over
+	// time instead of holding them flat).
+	buyMu    sync.Mutex
+	buyDates map[string]time.Time
+	buyAt    time.Time
+	txns     []plaidTxn
+	txnsAt   time.Time
 }
 
 // New builds the Net Worth module.
@@ -47,7 +63,9 @@ func New(d Deps) *Module {
 		store:  &store{db: d.DB},
 		pricer: newPricer(d.FinnhubKey, d.TwelveDataKey, d.Audit, httpc),
 		charts: newChartFetcher(d.FinnhubKey, httpc),
+		hist:   newHistFetcher(httpc),
 		mail:   newBankMail(d.DB, d.Cipher, d.Audit),
+		plaid:  newPlaid(d.DB, d.Cipher, d.Audit, httpc, d.Plaid),
 		audit:  d.Audit,
 	}
 }
@@ -64,10 +82,19 @@ func (m *Module) Routes(r chi.Router) {
 	r.Delete("/balances/{id}", m.handleDeleteBalance)
 	r.Post("/snapshot", m.handleSnapshot)
 	r.Get("/chart/{ticker}", m.handleChart)
+	r.Get("/history", m.handleHistory)
 	r.Route("/email-import", func(sr chi.Router) {
 		sr.Get("/settings", m.handleBankMailSettings)
 		sr.Post("/settings", m.handleSaveBankMailSettings)
 		sr.Post("/sync", m.handleRunBankMailSync)
+	})
+	r.Route("/plaid", func(sr chi.Router) {
+		sr.Get("/", m.handlePlaidStatus)
+		sr.Post("/link-token", m.handlePlaidLinkToken)
+		sr.Post("/exchange", m.handlePlaidExchange)
+		sr.Post("/sync", m.handlePlaidSync)
+		sr.Post("/backfill", m.handlePlaidBackfill)
+		sr.Delete("/items/{id}", m.handlePlaidRemove)
 	})
 }
 
@@ -84,7 +111,129 @@ func (m *Module) Jobs() []integrations.ScheduledJob {
 			Interval: 2 * time.Minute,
 			Run:      m.bankMailSync,
 		},
+		{
+			Name:     "plaid-sync",
+			Interval: 24 * time.Hour,
+			Run:      m.plaidSync,
+		},
 	}
+}
+
+func (m *Module) plaidSync(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	if err := m.plaid.sync(ctx); err != nil {
+		return err
+	}
+	m.refreshHistory(ctx)
+	return nil
+}
+
+// refreshHistory rebuilds the net-worth history from Plaid transactions after a
+// balance sync. If the backfill can't run (e.g. a freshly-linked item whose
+// transactions aren't ready yet), it falls back to a plain daily snapshot so the
+// graph still advances.
+func (m *Module) refreshHistory(ctx context.Context) {
+	if _, err := m.backfillHistory(ctx); err != nil {
+		m.snapshotDaily(ctx)
+	}
+}
+
+// snapshotDaily records one net-worth snapshot per day (best-effort) so the
+// history graph keeps extending forward even when a backfill isn't available.
+func (m *Module) snapshotDaily(ctx context.Context) {
+	if has, err := m.store.snapshotInLastDay(ctx); err == nil && !has {
+		_ = m.takeSnapshot(ctx)
+	}
+}
+
+// backfillHistory reconstructs a weekly net-worth history from Plaid transaction
+// data and reseeds the snapshot series. Every transaction changes net worth by
+// exactly −amount (transfers between linked accounts cancel), so the net worth
+// at a past date D is: currentNetWorth + Σ(amounts of cash/credit transactions
+// dated after D). Investment accounts are held flat at their current value
+// (market moves aren't in the transaction feed). Returns the number of points.
+func (m *Module) backfillHistory(ctx context.Context) (int, error) {
+	st, err := m.plaid.status(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !st.Connected {
+		return 0, errors.New("link a bank first")
+	}
+	acctKind := make(map[string]string, len(st.Accounts))
+	for _, a := range st.Accounts {
+		acctKind[a.ID] = a.Kind
+	}
+
+	txns, err := m.plaid.fetchTransactions(ctx, acctKind)
+	if err != nil {
+		return 0, err
+	}
+
+	cur, err := m.gather(ctx)
+	if err != nil {
+		return 0, err
+	}
+	totals := cur.totals
+
+	// Oldest transaction date bounds how far back we can reconstruct.
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	oldest := today
+	for _, t := range txns {
+		if d, err := time.Parse("2006-01-02", t.Date); err == nil && d.Before(oldest) {
+			oldest = d
+		}
+	}
+
+	if err := m.store.deleteAllSnapshots(ctx); err != nil {
+		return 0, err
+	}
+
+	points := 0
+	for d := today; !d.Before(oldest); d = d.AddDate(0, 0, -7) {
+		var sumDep, sumCred float64
+		for _, t := range txns {
+			td, perr := time.Parse("2006-01-02", t.Date)
+			if perr != nil || !td.After(d) {
+				continue
+			}
+			if t.Kind == "liability" {
+				sumCred += t.Amount
+			} else {
+				sumDep += t.Amount
+			}
+		}
+		liquid := totals.LiquidCents + int64(math.Round(sumDep*100))
+		liab := totals.LiabilitiesCents - int64(math.Round(sumCred*100))
+		invested := totals.InvestedCents
+		at := Totals{
+			LiquidCents:      liquid,
+			LiabilitiesCents: liab,
+			InvestedCents:    invested,
+			TotalCents:       invested + liquid - liab,
+		}
+		captured := d.Format("2006-01-02") + "T12:00:00Z"
+		if err := m.store.insertSnapshotAt(ctx, captured, at); err != nil {
+			return 0, err
+		}
+		points++
+	}
+
+	m.audit.LogEvent(ctx, audit.EventStateChange,
+		fmt.Sprintf("networth history backfilled (%d weekly points)", points))
+	return points, nil
+}
+
+func (m *Module) handlePlaidBackfill(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+	n, err := m.backfillHistory(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "points": n})
 }
 
 // state is the fully-computed net-worth picture used by both the dashboard card
@@ -93,6 +242,7 @@ type state struct {
 	totals    Totals
 	holdings  []HoldingValue
 	balances  []Balance
+	plaid     plaidStatus
 	baseCents int64
 	hasDelta  bool
 	spark     []int64
@@ -113,9 +263,36 @@ func (m *Module) gather(ctx context.Context) (state, error) {
 		return state{}, err
 	}
 
+	pl, err := m.plaid.status(ctx)
+	if err != nil {
+		return state{}, err
+	}
+
+	// Plaid is the source of truth for cash + debt. When a bank is linked, the
+	// manual cash/liability balances (and the old bankmail-tracked figures) are
+	// excluded from the total so they don't double-count — Plaid overrides them.
+	// Holdings (investments) always stand; balance sync doesn't value those.
+	balForTotal := balances
+	if len(pl.Accounts) > 0 {
+		balForTotal = nil
+	}
 	eq, cr := splitTickers(holdings)
 	quotes := m.pricer.prices(ctx, eq, cr)
-	totals, hv := compute(holdings, quotes, balances)
+	totals, hv := compute(holdings, quotes, balForTotal)
+
+	// Fold in Plaid-synced accounts by bucket: depository → liquid, credit/loan →
+	// liabilities, investment/brokerage → invested.
+	for _, a := range pl.Accounts {
+		switch a.Kind {
+		case "liability":
+			totals.LiabilitiesCents += a.BalanceCents
+		case "invested":
+			totals.InvestedCents += a.BalanceCents
+		default:
+			totals.LiquidCents += a.BalanceCents
+		}
+	}
+	totals.TotalCents = totals.InvestedCents + totals.LiquidCents - totals.LiabilitiesCents
 
 	base, ok, err := m.store.snapshotForDelta(ctx)
 	if err != nil {
@@ -138,6 +315,7 @@ func (m *Module) gather(ctx context.Context) (state, error) {
 		totals:    totals,
 		holdings:  hv,
 		balances:  balances,
+		plaid:     pl,
 		baseCents: base,
 		hasDelta:  ok,
 		spark:     spark,
@@ -218,6 +396,26 @@ func (m *Module) Data(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	return m.card(st), nil
+}
+
+// MCPData is the full breakdown for the MCP query tool (internal/mcp Detailer):
+// the four totals plus every named linked account, holding, and manual balance —
+// so an agent can answer specific questions like an individual account's balance
+// (e.g. "how much is in my Roth?"). Same numbers as the dashboard, just itemized.
+func (m *Module) MCPData(ctx context.Context) (any, error) {
+	st, err := m.gather(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"total":          formatMoney(st.totals.TotalCents),
+		"liquid":         formatMoney(st.totals.LiquidCents),
+		"invested":       formatMoney(st.totals.InvestedCents),
+		"liabilities":    formatMoney(st.totals.LiabilitiesCents),
+		"linkedAccounts": st.plaid.Accounts, // named bank/brokerage accounts (e.g. Roth IRA)
+		"holdings":       st.holdings,       // per-position live values
+		"manualBalances": st.balances,       // manually-tracked cash/liabilities
+	}, nil
 }
 
 func (m *Module) card(st state) cardData {

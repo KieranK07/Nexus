@@ -29,7 +29,6 @@ import (
 	"nexus/internal/integrations/memgraph"
 	"nexus/internal/integrations/networth"
 	"nexus/internal/integrations/smartthings"
-	"nexus/internal/integrations/stub"
 	"nexus/internal/integrations/terminal"
 	"nexus/internal/memory"
 	"nexus/internal/server"
@@ -153,6 +152,11 @@ func run() error {
 		Cipher:        cipher,
 		FinnhubKey:    cfg.FinnhubAPIKey,
 		TwelveDataKey: cfg.TwelveDataAPIKey,
+		Plaid: networth.PlaidDeps{
+			ClientID: cfg.PlaidClientID,
+			Secret:   cfg.PlaidSecret,
+			Env:      cfg.PlaidEnv,
+		},
 	})
 	registry.Register(nwModule)
 	switch {
@@ -179,15 +183,14 @@ func run() error {
 	}
 	registry.Register(assistant.New(assistantDeps))
 
-	// Demo placeholder modules. The real Phase 6 packages are not present in this
-	// checkout, so keep the registry populated with the stub cards instead.
-	stub.Register(registry)
-	log.Print("phase6: stub modules enabled")
-
 	// Claude Code terminal: interactive `claude` CLI in a PTY, streamed to the
 	// browser. Always registered; the endpoints fail clearly when NEXUS_CC_BASE_DIR
 	// is unset (the feature is opt-in and confined to that directory).
-	registry.Register(terminal.New(terminal.Deps{BaseDir: cfg.CCBaseDir, Audit: auditor}))
+	registry.Register(terminal.New(terminal.Deps{
+		BaseDir: cfg.CCBaseDir,
+		SelfURL: fmt.Sprintf("http://127.0.0.1:%d", cfg.Port),
+		Audit:   auditor,
+	}))
 
 	// Control: monitor/run processes & services via owner-defined shell commands
 	// (Docker, the tunnel, Nexus itself). Same trust boundary as the terminal.

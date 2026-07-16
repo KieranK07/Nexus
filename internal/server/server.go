@@ -17,6 +17,7 @@ import (
 	"nexus/internal/auth"
 	"nexus/internal/config"
 	"nexus/internal/integrations"
+	"nexus/internal/mcp"
 	"nexus/web"
 )
 
@@ -64,6 +65,14 @@ func (s *Server) routes() http.Handler {
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeaders)
 
+	// Remote MCP endpoint (/mcp/<token>) + its OAuth shim. Public: claude.ai
+	// reaches it server-to-server from Anthropic's cloud (no session cookie), so
+	// the secret path token is the gate — same model as the memory MCP server.
+	// Only mounted when NEXUS_MCP_TOKEN is set (opt-in).
+	if s.cfg.MCPToken != "" {
+		mcp.New(s.cfg.Origin, s.cfg.MCPToken, s.registry, s.audit).Mount(r)
+	}
+
 	// Public health check (no auth, used by tunnel/service probes).
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -82,6 +91,14 @@ func (s *Server) routes() http.Handler {
 		// cookie); the provider validates its own state token instead.
 		for _, p := range s.oauth {
 			p.MountPublic(api)
+		}
+
+		// Modules may expose a token-gated public route (no session cookie), e.g.
+		// the terminal's shell signal callback. Opt-in via a MountPublic method.
+		for _, mod := range s.registry.Modules() {
+			if pm, ok := mod.(interface{ MountPublic(chi.Router) }); ok {
+				pm.MountPublic(api)
+			}
 		}
 
 		api.Group(func(pr chi.Router) {
@@ -187,15 +204,30 @@ func securityHeaders(next http.Handler) http.Handler {
 		//   - img/font-src 'self': self-hosted assets / system font stack
 		//   - object/frame-src 'none', frame-ancestors 'none', base-uri 'self',
 		//     form-action 'self' : lock down legacy/embedding/redirect vectors
+		// Plaid Link (the free bank-linking widget on the Net Worth tab) is the one
+		// exception to the all-'self' policy: its script loads from cdn.plaid.com,
+		// it renders the bank-login flow in an iframe from cdn.plaid.com, and it
+		// posts telemetry to the Plaid API. Those trusted first-party Plaid origins
+		// are allowlisted; script-src otherwise stays strict 'self', so the XSS
+		// vector stays closed.
+		// The self-hosted Spline robot on the landing page (its .splinecode scene
+		// and the @splinetool/runtime WASM are both served from 'self' — no calls
+		// to spline.design) needs three scoped relaxations:
+		//   - script-src 'wasm-unsafe-eval' : instantiate the WebGL runtime's WASM.
+		//     NOT 'unsafe-eval' — plain eval/new-Function stays blocked, so the
+		//     script-injection vector remains closed.
+		//   - worker-src 'self' blob:       : the runtime may spawn a blob worker.
+		//   - img-src blob:                 : textures decoded to blob URLs.
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; "+
-				"script-src 'self'; "+
+				"script-src 'self' 'wasm-unsafe-eval' https://cdn.plaid.com; "+
 				"style-src 'self' 'unsafe-inline'; "+
-				"img-src 'self'; "+
+				"img-src 'self' blob:; "+
 				"font-src 'self'; "+
-				"connect-src 'self'; "+
+				"connect-src 'self' https://cdn.plaid.com https://sandbox.plaid.com https://production.plaid.com; "+
+				"worker-src 'self' blob:; "+
 				"object-src 'none'; "+
-				"frame-src 'none'; "+
+				"frame-src https://cdn.plaid.com; "+
 				"frame-ancestors 'none'; "+
 				"base-uri 'self'; "+
 				"form-action 'self'")

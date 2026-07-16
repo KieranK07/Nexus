@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 
-export const NAV = ["CONSOLE", "NET WORTH", "EMAIL", "CALENDAR", "TERMINAL", "CONTROL", "HOME", "MEMORY", "SETTINGS"] as const;
-export type View = (typeof NAV)[number];
+export const NAV = ["CONSOLE", "NET WORTH", "EMAIL", "CALENDAR", "CONTROL", "HOME", "MEMORY", "SETTINGS"] as const;
+// LANDING is the post-login front door, reached by clicking the brand — it's not
+// a nav item, so it's a View but not in NAV.
+export type View = (typeof NAV)[number] | "LANDING";
 
 export function StatusBar({
   active,
@@ -21,9 +23,14 @@ export function StatusBar({
   return (
     <header className="statusbar">
       <div className="statusbar-inner">
-        <div className="brand">
+        <button
+          type="button"
+          className={active === "LANDING" ? "brand active" : "brand"}
+          onClick={() => onNavigate("LANDING")}
+          title="Home"
+        >
           NEXUS<span className="pos">.</span>
-        </div>
+        </button>
 
         <nav className="nav">
           {NAV.map((n) => (

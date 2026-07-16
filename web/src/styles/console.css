@@ -10,7 +10,7 @@
   width: 100%;
   max-width: 800px;
   margin: 0 auto;
-  height: calc(100vh - var(--bar-h));
+  height: calc(100dvh - var(--bar-h));
   padding: 0 var(--space-5);
 }
 .cons-empty {

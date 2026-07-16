@@ -4,12 +4,20 @@
 .memg {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - var(--bar-h) - 64px);
+  height: calc(100dvh - var(--bar-h) - 64px);
   min-height: 460px;
   padding: 0 var(--space-5);
   max-width: var(--maxw);
   margin: 0 auto;
   width: 100%;
+}
+/* Phones: tighter gutter + drop the min-height floor so the graph fits under the
+   wrapped status bar instead of overflowing. */
+@media (max-width: 640px) {
+  .memg {
+    min-height: 0;
+    padding: 0 var(--space-3);
+  }
 }
 .memg-head {
   display: flex;

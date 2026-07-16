@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,8 +16,21 @@ import (
 	"nexus/internal/config"
 	"nexus/internal/db"
 	"nexus/internal/integrations"
-	"nexus/internal/integrations/stub"
+
+	"github.com/go-chi/chi/v5"
 )
+
+// testModule is a trivial integrations.Module used to exercise the
+// registry→dashboard→routes seam without pulling in a shipped package.
+type testModule struct{ name string }
+
+func (m testModule) Name() string { return m.name }
+func (m testModule) Routes(r chi.Router) {
+	r.Get("/ping", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+}
+func (m testModule) Data(context.Context) (any, error) {
+	return integrations.Card{Title: m.name, Label: m.name}, nil
+}
 
 // newTestServer builds a server with the stub registry and returns it plus a
 // helper that forges a valid session cookie (bypassing the WebAuthn ceremony,
@@ -38,7 +52,8 @@ func newTestServer(t *testing.T) (*Server, func(r *http.Request)) {
 	}
 
 	registry := integrations.NewRegistry()
-	stub.Register(registry)
+	registry.Register(testModule{name: "overview"})
+	registry.Register(testModule{name: "diagnostics"})
 
 	srv := New(&config.Config{Port: 8765, RPID: "localhost", Origin: "http://localhost:8765"}, auditor, authSvc, registry, nil)
 

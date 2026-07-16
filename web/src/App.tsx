@@ -15,7 +15,9 @@ export function App() {
     refresh();
   }, [refresh]);
 
-  if (me === null) return <div className="loading">connecting…</div>;
+  // Bare dark screen while the auth check is in flight — the same blank the boot
+  // intro fades the robot onto, so no spinner flashes before the boot halo.
+  if (me === null) return <div className="boot-blank" aria-hidden="true" />;
   if (!me.authenticated) return <Login me={me} onAuthed={refresh} />;
   return <Dashboard me={me} onSignedOut={refresh} />;
 }

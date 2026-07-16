@@ -29,6 +29,18 @@ func resolve(base, rel string) (string, error) {
 	return target, nil
 }
 
+// launchDir resolves the working directory for a spawned session. An absolute
+// path is accepted verbatim (anywhere on the machine): the interactive shell is
+// already unconfined and the caller is the authenticated owner, so a session the
+// owner cd'd into and launched Claude from must be reachable. A relative path is
+// still confined under base (the folder-browser path).
+func launchDir(base, dir string) (string, error) {
+	if filepath.IsAbs(dir) {
+		return filepath.Clean(dir), nil
+	}
+	return resolve(base, dir)
+}
+
 // listDirs returns the immediate subdirectory names of base/rel (sorted),
 // confined to base. rel is a forward-slash relative path ("" = base itself).
 func listDirs(base, rel string) ([]string, error) {

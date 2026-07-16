@@ -2,9 +2,9 @@ package networth
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -88,33 +88,42 @@ func (f *chartFetcher) fetch(ctx context.Context, ticker, typ string) ChartRespo
 	return ChartResponse{Points: pts, NoData: len(pts) == 0}
 }
 
-// fetchEquity hits Finnhub's candle endpoint for 5-min bars since midnight UTC.
-// Returns nil points (not an error) when Finnhub reports "no_data" (market closed).
+// fetchEquity pulls the latest trading session's 2-minute bars from Yahoo
+// Finance's v8 chart endpoint (keyless, browser UA). Unlike Finnhub's candle
+// endpoint (premium + returns no_data off-hours), Yahoo returns the last
+// session's bars even when the market is closed, so the intraday line always
+// renders. Returns nil points (not an error) when Yahoo has nothing.
 func (f *chartFetcher) fetchEquity(ctx context.Context, ticker string) ([]ChartPoint, error) {
-	if f.finnhubKey == "" {
-		return nil, fmt.Errorf("no finnhub key")
+	sym := strings.ToUpper(strings.TrimSpace(ticker))
+	if sym == "" {
+		return nil, nil
 	}
-	now := time.Now().UTC()
-	from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Unix()
-	u := fmt.Sprintf(
-		"https://finnhub.io/api/v1/stock/candle?symbol=%s&resolution=5&from=%d&to=%d&token=%s",
-		url.QueryEscape(ticker), from, now.Unix(), url.QueryEscape(f.finnhubKey),
-	)
+	u := "https://query1.finance.yahoo.com/v8/finance/chart/" + url.PathEscape(sym) +
+		"?range=1d&interval=2m"
 	var resp struct {
-		S string    `json:"s"` // "ok" | "no_data"
-		T []int64   `json:"t"` // unix timestamps
-		C []float64 `json:"c"` // close prices
+		Chart struct {
+			Result []struct {
+				Timestamp  []int64 `json:"timestamp"`
+				Indicators struct {
+					Quote []struct {
+						Close []*float64 `json:"close"`
+					} `json:"quote"`
+				} `json:"indicators"`
+			} `json:"result"`
+		} `json:"chart"`
 	}
-	if err := getJSON(ctx, f.httpc, u, &resp); err != nil {
+	if err := getJSONBrowser(ctx, f.httpc, u, &resp); err != nil {
 		return nil, err
 	}
-	if resp.S != "ok" || len(resp.T) == 0 {
-		return nil, nil // market closed / no_data — graceful, not an error
+	if len(resp.Chart.Result) == 0 || len(resp.Chart.Result[0].Indicators.Quote) == 0 {
+		return nil, nil
 	}
-	pts := make([]ChartPoint, 0, len(resp.T))
-	for i, t := range resp.T {
-		if i < len(resp.C) {
-			if c := priceToCents(resp.C[i]); c > 0 {
+	r := resp.Chart.Result[0]
+	closes := r.Indicators.Quote[0].Close
+	pts := make([]ChartPoint, 0, len(r.Timestamp))
+	for i, t := range r.Timestamp {
+		if i < len(closes) && closes[i] != nil {
+			if c := priceToCents(*closes[i]); c > 0 {
 				pts = append(pts, ChartPoint{T: t, Price: c})
 			}
 		}

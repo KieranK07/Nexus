@@ -1,5 +1,6 @@
 import type {
   ChartData,
+  ChartPoint,
   Dashboard,
   Me,
   MorningResponse,
@@ -232,6 +233,38 @@ export function takeSnapshot(csrf: string): Promise<void> {
   return nwWrite(csrf, "/api/networth/snapshot", "POST");
 }
 
+// --- Plaid bank sync ---
+
+// createPlaidLinkToken mints a short-lived link_token to open Plaid Link.
+export async function createPlaidLinkToken(csrf: string): Promise<string> {
+  const res = await fetch("/api/networth/plaid/link-token", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Could not start Plaid Link");
+  return data.linkToken as string;
+}
+
+export function plaidExchange(
+  csrf: string,
+  e: { publicToken: string; institution: string },
+): Promise<void> {
+  return nwWrite(csrf, "/api/networth/plaid/exchange", "POST", e);
+}
+
+export function plaidSync(csrf: string): Promise<void> {
+  return nwWrite(csrf, "/api/networth/plaid/sync", "POST");
+}
+
+export function plaidBackfill(csrf: string): Promise<void> {
+  return nwWrite(csrf, "/api/networth/plaid/backfill", "POST");
+}
+
+export function plaidRemove(csrf: string, id: string): Promise<void> {
+  return nwWrite(csrf, `/api/networth/plaid/items/${encodeURIComponent(id)}`, "DELETE");
+}
+
 // --- shared helpers (Phase 6) ---
 
 async function apiGet<T>(path: string): Promise<T> {
@@ -243,8 +276,31 @@ async function apiGet<T>(path: string): Promise<T> {
 
 // --- Net Worth charts (Phase 7A) ---
 
-export function getChart(ticker: string, type: "equity" | "crypto"): Promise<ChartData> {
-  return apiGet<ChartData>(`/api/networth/chart/${encodeURIComponent(ticker)}?type=${type}`);
+// Net-worth graph ranges. "1d" is intraday; the rest are daily historical.
+export type NWRange = "1d" | "1w" | "1m" | "3m" | "1y" | "5y";
+
+export function getChart(
+  ticker: string,
+  type: "equity" | "crypto",
+  range?: NWRange,
+): Promise<ChartData> {
+  const q = range ? `&range=${range}` : "";
+  return apiGet<ChartData>(`/api/networth/chart/${encodeURIComponent(ticker)}?type=${type}${q}`);
+}
+
+// getHistory returns the net-worth series over a range, reconstructed server-side
+// from historical prices (points are unix-seconds + cents). `earliest` (when
+// present) is the first date any account has data, so the UI can hide ranges that
+// reach further back than that.
+export async function getHistory(
+  range: NWRange,
+): Promise<{ points: ChartPoint[]; earliest?: string }> {
+  const res = await apiGet<{
+    range: string;
+    points: ChartPoint[];
+    meta?: { earliest?: string };
+  }>(`/api/networth/history?range=${range}`);
+  return { points: res.points, earliest: res.meta?.earliest };
 }
 
 // --- Claude Code terminal ---
@@ -265,11 +321,46 @@ export function terminalWSURL(
   dir: string,
   endpoint: "ws" | "chat" = "ws",
   shell = false,
+  cont = false,
+  session?: string,
+  resume?: string,
 ): string {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   let u = `${proto}://${location.host}/api/terminal/${endpoint}?dir=${encodeURIComponent(dir)}`;
   if (shell) u += "&shell=1";
+  if (cont) u += "&continue=1";
+  if (session) u += `&session=${encodeURIComponent(session)}`;
+  if (resume) u += `&resume=${encodeURIComponent(resume)}`;
   return u;
+}
+
+// --- GUI Claude conversation history ---
+
+export type ChatSession = { id: string; dir: string; title: string; time: string };
+
+// listChats returns recent GUI Claude Code conversations (newest first) so the
+// console can reopen an old one.
+export function listChats(): Promise<ChatSession[]> {
+  return apiGet<ChatSession[]>("/api/terminal/chats");
+}
+
+// getChatLog returns one conversation's raw transcript (newline-delimited JSON)
+// for the browser to render before resuming it live.
+export async function getChatLog(dir: string, id: string): Promise<string> {
+  const res = await fetch(
+    `/api/terminal/chat-log?dir=${encodeURIComponent(dir)}&id=${encodeURIComponent(id)}`,
+  );
+  if (!res.ok) throw new Error(`chat log failed: ${res.status}`);
+  return res.text();
+}
+
+// endSession ends a persistent shell session server-side (explicit tab close).
+// Fire-and-forget: a failure just means the session lingers until idle-reaped.
+export function endSession(csrf: string, id: string): void {
+  void fetch(`/api/terminal/session/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { "X-CSRF-Token": csrf },
+  }).catch(() => {});
 }
 
 // --- Control (process/service monitor) ---

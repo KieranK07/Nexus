@@ -1,8 +1,8 @@
 /* ============================================================================
-   AI CONSOLE — the skin for the TERMINAL tab: Claude Code chat + xterm. A clean
-   dark IDE surface (no gimmick scanlines), a glass tab bar + status rail,
-   message bubbles, tool cards, and a composer. Class names match Chat.tsx /
-   Terminal.tsx exactly; only presentation is touched here.
+   AI CONSOLE — the skin for the CONSOLE tab: the multi-session shell (rail +
+   stage + monitor), Claude Code chat, and xterm. A clean dark IDE surface,
+   glass panels, message bubbles, tool cards, and a composer. Class names match
+   ConsoleView.tsx / Chat.tsx exactly; only presentation is touched here.
    ============================================================================ */
 
 @keyframes ai-fade-up {
@@ -65,7 +65,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  height: calc(100vh - var(--bar-h) - 112px);
+  height: calc(100dvh - var(--bar-h) - 112px);
   min-height: 460px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -147,15 +147,80 @@
   color: var(--negative);
   background: var(--negative-bg);
 }
-.term-tab-add {
+.term-tab-add,
+.term-tab-hist {
   border: 1px solid var(--border);
   color: var(--muted);
   font-size: 15px;
 }
-.term-tab-add:hover {
+.term-tab-add:hover,
+.term-tab-hist:hover,
+.term-tab-hist.active {
   color: var(--accent);
   border-color: var(--accent-edge);
   background: var(--accent-bg);
+}
+
+/* --- past-conversation picker --- */
+.term-history {
+  position: absolute;
+  z-index: 20;
+  top: 96px;
+  right: var(--space-3);
+  width: min(420px, 82%);
+  max-height: 60%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-3, var(--elev-2));
+  overflow: hidden;
+}
+.term-history-head {
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-wide);
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+.term-history-list {
+  overflow-y: auto;
+}
+.term-history-empty {
+  padding: var(--space-3);
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+.term-history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background var(--dur-2) var(--ease);
+}
+.term-history-row:hover {
+  background: var(--surface);
+}
+.term-history-title {
+  color: var(--fg);
+  font-size: var(--fs-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.term-history-meta {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  color: var(--muted);
 }
 
 /* --- body / panes --- */
@@ -199,6 +264,15 @@
   font-family: var(--mono);
   font-size: var(--fs-sm);
   letter-spacing: 0.03em;
+}
+/* Transient state: socket dropped, reattaching to the still-alive PTY. */
+.term-reconnect {
+  padding: var(--space-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.03em;
+  opacity: 0.8;
 }
 
 /* --- chat --- */
@@ -661,6 +735,60 @@
   animation-delay: 0.4s;
 }
 
+/* extended-thinking block — a collapsible "Thought", muted so it reads as
+   secondary to the answer. */
+.think {
+  width: 100%;
+  max-width: var(--chat-col);
+  animation: ai-fade-up var(--dur-2) var(--ease);
+}
+.think-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--ls-label);
+  text-transform: uppercase;
+  color: var(--muted);
+  transition: color var(--dur-1) var(--ease);
+}
+.think-head:hover {
+  color: var(--fg-soft);
+}
+.think-head:disabled {
+  cursor: default;
+}
+.think-glyph {
+  color: var(--accent);
+}
+/* live pulse shown while thinking with no readable text (redacted reasoning) */
+.think-live {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: ai-dots 1.4s ease-in-out infinite;
+}
+.think-caret {
+  font-size: var(--fs-micro);
+}
+.think-body {
+  margin: var(--space-1) 0 var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border-strong);
+  font-family: var(--sans);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* composer — one rounded box, centered on the reading column, like claude.ai */
 .chat-input {
   display: flex;
@@ -833,6 +961,32 @@
   background: rgba(67, 214, 147, 0.18);
   border-color: var(--accent);
 }
+.rail-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease),
+    background var(--dur-2) var(--ease);
+}
+.rail-icon:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent-edge);
+  background: var(--accent-bg);
+}
+.rail-icon:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 
 /* slash-command autocomplete */
 .ac {
@@ -941,13 +1095,142 @@
   cursor: not-allowed;
 }
 
+/* ============================================================================
+   CONSOLE — terminal-first workspace. A full-bleed panel: a top tab strip over a
+   shell you cd anywhere in, with an animated breadcrumb, launching GUI/CLI Claude.
+   ============================================================================ */
+/* Break the console out of the .content max-width + page padding so it fills the
+   viewport under the status bar with one even gutter. */
+.content.content-console {
+  max-width: none;
+  margin: 0;
+  padding: var(--space-4);
+}
+.content-console .term-wrap {
+  height: calc(100dvh - var(--bar-h) - 2 * var(--space-4));
+  min-height: 520px;
+}
+
+/* NEXUS wordmark banner atop the console — reuses the animated .cons-* mark
+   (gradient sweep, glitch ghosts, scanlines, blinking cursor) at a compact size. */
+.con-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: 10px var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--surface), var(--bg-elev));
+}
+.con-brand .cons-mark {
+  font-size: 26px;
+}
+.con-brand-tag {
+  font-family: var(--mono);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-wide);
+  color: var(--faint);
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+}
+
+/* --- shell pane --- */
+.sh-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+.sh-screen {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: var(--space-3) var(--space-3) 0;
+}
+
+/* animated breadcrumb — the live cwd, re-mounted on every directory change so the
+   segment reveal + accent sweep replay as you move through the tree. */
+.sh-crumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 10px var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--surface), transparent);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  overflow: hidden;
+}
+.sh-crumb-ico {
+  color: var(--accent);
+  opacity: 0.85;
+  text-shadow: 0 0 10px var(--accent-edge);
+}
+.sh-seg-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  animation: sh-seg-in 340ms var(--ease) both;
+}
+.sh-sep {
+  color: var(--faint);
+}
+.sh-seg {
+  color: var(--fg-soft);
+}
+.sh-seg-wrap:last-child .sh-seg {
+  color: var(--accent-strong);
+  text-shadow: 0 0 12px rgba(67, 214, 147, 0.35);
+}
+@keyframes sh-seg-in {
+  from { opacity: 0; transform: translateX(-6px); filter: blur(2px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+/* an accent line that sweeps across the crumb bar once on each cd */
+.sh-sweep {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(67, 214, 147, 0.16), transparent);
+  animation: sh-sweep 620ms var(--ease) 1;
+}
+@keyframes sh-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(320%); }
+}
+
+/* On phones the fixed min-heights (460/520px) can exceed the space left under the
+   wrapped status bar (esp. landscape), forcing the panel — and its docked
+   composer — off-screen. Drop the floor so the dvh calc governs and everything
+   stays in view. */
+@media (max-width: 640px) {
+  .term-wrap,
+  .content-console .term-wrap {
+    min-height: 0;
+  }
+  .con-brand .cons-mark {
+    font-size: 22px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rail-dot,
   .rail-state.busy,
   .tool.pending .tool-glyph,
   .thinking span,
   .caret,
-  .chat-input.busy::before {
+  .chat-input.busy::before,
+  .sh-seg-wrap,
+  .sh-seg,
+  .sh-sweep {
     animation: none !important;
   }
 }

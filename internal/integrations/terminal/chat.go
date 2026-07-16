@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/coder/websocket"
 
@@ -33,7 +34,7 @@ func (m *Module) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "NEXUS_CC_BASE_DIR is not set")
 		return
 	}
-	dir, err := resolve(base, r.URL.Query().Get("dir"))
+	dir, err := launchDir(base, r.URL.Query().Get("dir"))
 	if err != nil {
 		writeErr(w, http.StatusForbidden, "directory escapes base")
 		return
@@ -56,23 +57,32 @@ func (m *Module) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	m.audit.LogEvent(r.Context(), audit.EventTerminalOpen, "claude chat opened: "+dir)
 
-	if err := runChat(r.Context(), conn, claudeBin, dir); err != nil {
+	cont := r.URL.Query().Get("continue") == "1"
+	resume := strings.TrimSpace(r.URL.Query().Get("resume"))
+	if err := runChat(r.Context(), conn, claudeBin, dir, cont, resume); err != nil {
 		log.Printf("terminal: chat session ended: %v", err)
 	}
 }
 
-func runChat(ctx context.Context, conn *websocket.Conn, claudeBin, dir string) error {
+func runChat(ctx context.Context, conn *websocket.Conn, claudeBin, dir string, cont bool, resume string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, claudeBin,
+	args := []string{
 		"-p",
 		"--input-format", "stream-json",
 		"--output-format", "stream-json",
 		"--verbose",
 		"--include-partial-messages", // emit token-level stream_event deltas for the typewriter
 		"--permission-mode", "bypassPermissions",
-	)
+	}
+	switch {
+	case resume != "":
+		args = append(args, "--resume", resume) // reopen a specific past conversation
+	case cont:
+		args = append(args, "--continue") // resume the most recent conversation in dir
+	}
+	cmd := exec.CommandContext(ctx, claudeBin, args...)
 	cmd.Dir = dir
 	cmd.Env = sanitizedEnv()
 

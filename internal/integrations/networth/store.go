@@ -138,6 +138,31 @@ func (s *store) insertSnapshot(ctx context.Context, t Totals) error {
 	return err
 }
 
+// insertSnapshotAt inserts a snapshot with an explicit captured_at, used by the
+// history backfill to seed reconstructed past points.
+func (s *store) insertSnapshotAt(ctx context.Context, capturedAt string, t Totals) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO nw_snapshots (captured_at, total_cents, liquid_cents, invested_cents, liabilities_cents)
+		 VALUES (?,?,?,?,?)`,
+		capturedAt, t.TotalCents, t.LiquidCents, t.InvestedCents, t.LiabilitiesCents)
+	return err
+}
+
+// deleteAllSnapshots clears the snapshot history (the backfill reseeds it).
+func (s *store) deleteAllSnapshots(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM nw_snapshots`)
+	return err
+}
+
+// snapshotInLastDay reports whether a snapshot was taken in the last 20 hours,
+// so the daily post-sync snapshot doesn't pile up multiple points per day.
+func (s *store) snapshotInLastDay(ctx context.Context) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM nw_snapshots WHERE captured_at > datetime('now','-20 hours')`).Scan(&n)
+	return n > 0, err
+}
+
 // snapshotForDelta returns the total to compare against for the 30-day delta:
 // the most recent snapshot at least 30 days old, or — if none is that old — the
 // earliest snapshot we have. ok is false when there are no snapshots at all.
@@ -160,10 +185,11 @@ func (s *store) snapshotForDelta(ctx context.Context) (cents int64, ok bool, err
 	return cents, err == nil, err
 }
 
-// sparkCents returns up to the last 6 snapshot totals, oldest → newest.
+// sparkCents returns up to the last 60 snapshot totals, oldest → newest, so the
+// hero sparkline can render a meaningful history curve (e.g. weekly backfill).
 func (s *store) sparkCents(ctx context.Context) ([]int64, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT total_cents FROM nw_snapshots ORDER BY captured_at DESC LIMIT 6`)
+		`SELECT total_cents FROM nw_snapshots ORDER BY captured_at DESC LIMIT 60`)
 	if err != nil {
 		return nil, err
 	}
