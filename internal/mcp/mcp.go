@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,16 @@ import (
 const (
 	accessTTL  = 12 * time.Hour
 	refreshTTL = 30 * 24 * time.Hour
+)
+
+// discord_post shells out to Rook's helper so the bot token, channel-name
+// resolution, and REST call live in exactly one place (C:\Users\Kieran\Rook).
+// ponytail: hardcoded box paths — Nexus already runs only on this machine, same
+// as CLAUDE_BIN in rook.py. The winget `python` shim is a broken uv trampoline
+// here, so point at the real interpreter.
+const (
+	rookPython     = `C:\Users\Kieran\AppData\Local\Programs\Python\Python312\python.exe`
+	rookPostScript = `C:\Users\Kieran\Rook\rook_post.py`
 )
 
 // Detailer is an optional richer view for MCP: a module implementing it returns
@@ -224,13 +235,27 @@ var tools = []any{
 			"required": []string{"source"},
 		},
 	},
+	map[string]any{
+		"name":        "discord_post",
+		"description": "Post a message to Discord as Rook (Kieran's Discord agent). Sends text into any channel Rook can see, in any server Rook is in. `channel` is a channel name (e.g. general) or a numeric channel id; a name is resolved across every server Rook is a member of, and an ambiguous name returns the candidate ids to disambiguate with.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"channel": map[string]any{"type": "string", "description": "channel name or numeric channel id"},
+				"message": map[string]any{"type": "string", "description": "the text to post"},
+			},
+			"required": []string{"channel", "message"},
+		},
+	},
 }
 
 func (h *Handler) toolsCall(ctx context.Context, params json.RawMessage, ip string) any {
 	var p struct {
 		Name      string `json:"name"`
 		Arguments struct {
-			Source string `json:"source"`
+			Source  string `json:"source"`
+			Channel string `json:"channel"`
+			Message string `json:"message"`
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -261,6 +286,19 @@ func (h *Handler) toolsCall(ctx context.Context, params json.RawMessage, ip stri
 			return errResult("encoding " + p.Arguments.Source + " data: " + err.Error())
 		}
 		return textResult(string(b))
+	case "discord_post":
+		if p.Arguments.Channel == "" || p.Arguments.Message == "" {
+			return errResult("discord_post needs both channel and message")
+		}
+		h.logAccess(ctx, ip, "discord_post:"+p.Arguments.Channel)
+		// Reuse Rook's helper (holds the bot token + name resolution). No shell, so
+		// the message is a single argv entry — nothing to inject.
+		out, err := exec.CommandContext(ctx, rookPython, rookPostScript,
+			p.Arguments.Channel, p.Arguments.Message).CombinedOutput()
+		if err != nil {
+			return errResult("post failed: " + strings.TrimSpace(string(out)))
+		}
+		return textResult(strings.TrimSpace(string(out)))
 	default:
 		return errResult("unknown tool: " + p.Name)
 	}
