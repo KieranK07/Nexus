@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -254,5 +255,39 @@ func TestRecoveryHashVerify(t *testing.T) {
 	}
 	if ok, _ := verifyRecovery(hash, "WRONG-CODE-HERE"); ok {
 		t.Fatal("wrong code should not verify")
+	}
+}
+
+// The recovery bucket is what stops an unauthenticated caller turning one POST
+// into unbounded 64 MiB Argon2id hashing, so it gets a check: burst is finite,
+// exhaustion actually denies, and time genuinely refills it.
+func TestAllowRecoverThrottles(t *testing.T) {
+	recoverBucket.tokens, recoverBucket.last = recoverBurst, time.Time{}
+
+	base := time.Date(2026, 8, 30, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < int(recoverBurst); i++ {
+		if !allowRecover(base) {
+			t.Fatalf("attempt %d within the burst should be allowed", i+1)
+		}
+	}
+	if allowRecover(base) {
+		t.Fatal("burst exhausted: further attempts must be denied")
+	}
+	// A minute later exactly one attempt has refilled.
+	if !allowRecover(base.Add(time.Minute)) {
+		t.Fatal("one token should refill after a minute")
+	}
+	if allowRecover(base.Add(time.Minute)) {
+		t.Fatal("only one token refills per minute")
+	}
+	// Refill is capped at the burst, not accrued forever while idle.
+	if !allowRecover(base.Add(24 * time.Hour)) {
+		t.Fatal("tokens should be available after a long idle period")
+	}
+	for i := 1; i < int(recoverBurst); i++ {
+		allowRecover(base.Add(24 * time.Hour))
+	}
+	if allowRecover(base.Add(24 * time.Hour)) {
+		t.Fatal("idle refill must cap at the burst, not accumulate")
 	}
 }

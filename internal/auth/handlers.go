@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -199,7 +201,48 @@ func (s *Service) handleLoginFinish(w http.ResponseWriter, r *http.Request) {
 
 // --- recovery ---
 
+// Recovery verification runs Argon2id at 64 MiB per attempt, and /recover is
+// unauthenticated and reachable from the internet through the tunnel — so
+// without a limit one cheap POST amplifies into arbitrary memory pressure.
+// ponytail: one global token bucket, not per-IP. Nexus has exactly one user,
+// and behind the tunnel every request presents the same source anyway, so
+// per-IP buckets would add state without adding protection.
+const (
+	recoverBurst  = 5.0        // attempts available at once
+	recoverRefill = 1.0 / 60.0 // tokens per second → one more attempt each minute
+)
+
+var recoverBucket = struct {
+	mu     sync.Mutex
+	tokens float64
+	last   time.Time
+}{tokens: recoverBurst}
+
+// allowRecover consumes one token, reporting false when the caller has run out
+// and should be turned away before any hashing happens.
+func allowRecover(now time.Time) bool {
+	recoverBucket.mu.Lock()
+	defer recoverBucket.mu.Unlock()
+	if !recoverBucket.last.IsZero() {
+		recoverBucket.tokens = min(
+			recoverBurst,
+			recoverBucket.tokens+now.Sub(recoverBucket.last).Seconds()*recoverRefill,
+		)
+	}
+	recoverBucket.last = now
+	if recoverBucket.tokens < 1 {
+		return false
+	}
+	recoverBucket.tokens--
+	return true
+}
+
 func (s *Service) handleRecover(w http.ResponseWriter, r *http.Request) {
+	if !allowRecover(time.Now()) {
+		s.audit.Log(r.Context(), audit.Entry{Event: audit.EventAuthFailed, Detail: "recovery rate limited", IP: clientIP(r)})
+		writeJSONError(w, http.StatusTooManyRequests, "too many recovery attempts; wait a minute")
+		return
+	}
 	var body struct {
 		Code string `json:"code"`
 	}
@@ -235,7 +278,10 @@ func (s *Service) handleRecover(w http.ResponseWriter, r *http.Request) {
 	s.audit.Log(r.Context(), audit.Entry{Event: audit.EventAuthRecovery, Actor: ownerName, Detail: "recovery code redeemed", IP: clientIP(r)})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
-		"message": "Signed in via recovery code. Enroll a new passkey from settings; the recovery code is now spent.",
+		// Don't promise passkey re-enrollment here: Settings has no such screen
+		// yet, and following that advice after spending the code leaves the owner
+		// locked out with no route back in but editing the database by hand.
+		"message": "Signed in via recovery code, which is now spent. Your existing passkey still works — re-register the device that lost it before signing out.",
 	})
 }
 

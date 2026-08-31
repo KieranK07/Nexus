@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"slices"
@@ -422,12 +423,23 @@ func (m *gmailModule) handleSend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": sent.ID})
 }
 
+// headerSafe strips CR and LF so a caller-supplied value can't smuggle extra
+// headers into the message. The reply form pre-fills To/Subject from the raw
+// headers of the message being replied to, so these strings are attacker
+// controlled: without this, a crafted incoming mail can add a Bcc to itself
+// that goes out under the owner's address on Reply → Send.
+func headerSafe(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+}
+
 // buildRawMessage assembles a minimal RFC 5322 message and base64url-encodes it
 // as the Gmail API expects (raw, unpadded URL-safe base64).
 func buildRawMessage(to, subject, text string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "To: %s\r\n", to)
-	fmt.Fprintf(&b, "Subject: %s\r\n", subject)
+	fmt.Fprintf(&b, "To: %s\r\n", headerSafe(to))
+	// QEncoding also gets non-ASCII subjects onto the wire correctly; it is a
+	// no-op for plain ASCII, so headerSafe still does the security work.
+	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("UTF-8", headerSafe(subject)))
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/plain; charset=\"UTF-8\"\r\n")
 	b.WriteString("\r\n")
