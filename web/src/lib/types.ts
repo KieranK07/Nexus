@@ -133,12 +133,20 @@ export interface PlaidAccount {
   holdings?: PlaidHolding[];
 }
 
+// One linked institution. id is what plaidRemove() needs to unlink it.
+export interface PlaidItem {
+  id: string;
+  institution: string;
+  lastError: string;
+}
+
 export interface PlaidStatus {
   enabled: boolean; // credentials configured → Link can be offered
   environment: string; // sandbox | production
   connected: boolean; // at least one linked bank
   lastSyncAt: string;
   lastError: string;
+  items: PlaidItem[];
   accounts: PlaidAccount[];
 }
 

@@ -285,6 +285,11 @@ func runCmd(ctx context.Context, command string) (string, int) {
 	} else {
 		c = exec.CommandContext(ctx, "/bin/sh", "-c", command)
 	}
+	// Without WaitDelay, a command that spawns a surviving grandchild (the seeded
+	// Start-Process 'Docker Desktop.exe' does exactly this) leaves the inherited
+	// output pipes open, so Wait blocks past the context deadline and wedges this
+	// goroutine forever — freezing every target's healthcheck, not just this one.
+	c.WaitDelay = 2 * time.Second
 	out, err := c.CombinedOutput()
 	s := strings.TrimSpace(string(out))
 	if len(s) > maxOutput {

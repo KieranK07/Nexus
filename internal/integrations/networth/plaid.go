@@ -95,12 +95,22 @@ type PlaidHolding struct {
 	HasChange  bool   `json:"hasChange"`
 }
 
+// PlaidItem is one linked institution. The id is what DELETE
+// /api/networth/plaid/items/{id} takes — without it in the payload the browser
+// has no way to name the bank it wants to unlink.
+type PlaidItem struct {
+	ID          string `json:"id"`
+	Institution string `json:"institution"`
+	LastError   string `json:"lastError"`
+}
+
 type plaidStatus struct {
 	Enabled     bool           `json:"enabled"`     // credentials present
 	Environment string         `json:"environment"` // sandbox | production
 	Connected   bool           `json:"connected"`   // at least one linked bank
 	LastSyncAt  string         `json:"lastSyncAt"`
 	LastError   string         `json:"lastError"`
+	Items       []PlaidItem    `json:"items"` // linked banks, for unlinking
 	Accounts    []PlaidAccount `json:"accounts"`
 }
 
@@ -108,14 +118,27 @@ func (p *plaidClient) status(ctx context.Context) (plaidStatus, error) {
 	out := plaidStatus{
 		Enabled:     p.configured(),
 		Environment: p.env,
+		Items:       []PlaidItem{},
 		Accounts:    []PlaidAccount{},
 	}
 
-	var items int
-	if err := p.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM plaid_items`).Scan(&items); err != nil {
+	itemRows, err := p.db.QueryContext(ctx,
+		`SELECT id, institution, last_error FROM plaid_items ORDER BY institution`)
+	if err != nil {
 		return out, err
 	}
-	out.Connected = items > 0
+	defer itemRows.Close()
+	for itemRows.Next() {
+		var it PlaidItem
+		if err := itemRows.Scan(&it.ID, &it.Institution, &it.LastError); err != nil {
+			return out, err
+		}
+		out.Items = append(out.Items, it)
+	}
+	if err := itemRows.Err(); err != nil {
+		return out, err
+	}
+	out.Connected = len(out.Items) > 0
 
 	_ = p.db.QueryRowContext(ctx, `SELECT last_sync_at FROM plaid_sync WHERE id = 1`).Scan(&out.LastSyncAt)
 
@@ -432,10 +455,13 @@ func (p *plaidClient) syncItem(ctx context.Context, it plaidItem) (int, error) {
 		if val == nil {
 			continue // no balance reported
 		}
+		// Keep the sign. compute() does Invested + Liquid - Liabilities, so a
+		// signed value is already correct for every bucket: an overdrawn current
+		// account (cash, negative) subtracts, an overpaid credit card
+		// (liability, negative) adds back, a margin balance (invested, negative)
+		// subtracts. Taking the magnitude here made an overdraft *increase* net
+		// worth.
 		cents := int64(math.Round(*val * 100))
-		if cents < 0 {
-			cents = -cents // store magnitude; kind carries the sign
-		}
 		cur := "USD"
 		if a.Balances.CurrencyCode != nil && *a.Balances.CurrencyCode != "" {
 			cur = *a.Balances.CurrencyCode

@@ -20,6 +20,20 @@ import { SettingsView } from "./SettingsView";
 // demand. ponytail: warm-mount + display:none, not a fetch cache layer.
 const WARM: View[] = ["NET WORTH", "EMAIL", "CALENDAR", "CONTROL", "HOME"];
 
+// Marks the boot intro as already played for this tab. sessionStorage (not
+// localStorage) so a fresh tab still gets the entrance, but a reload doesn't.
+const BOOT_SEEN = "nexus.bootSeen";
+
+// sessionStorage throws outright in some locked-down contexts, so reading it is
+// wrapped: unavailable storage means "not seen", i.e. the intro plays.
+function bootAlreadySeen(): boolean {
+  try {
+    return sessionStorage.getItem(BOOT_SEEN) !== null;
+  } catch {
+    return false;
+  }
+}
+
 // Dashboard is the authenticated shell. It hosts the CONSOLE (the terminal-first
 // Claude workspace — a shell you cd anywhere in, launching GUI/CLI Claude on the
 // subscription) plus dedicated pages: NET WORTH (holdings editor), EMAIL (full
@@ -31,20 +45,34 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
   const [mounted, setMounted] = useState<Set<View>>(() => new Set<View>(["LANDING"]));
   // Boot intro: blank screen → robot loads centered+big → after a beat the robot
   // flies to its hero spot while the rest of the homepage fades in. Skipped
-  // entirely under prefers-reduced-motion.
+  // entirely under prefers-reduced-motion, and — via sessionStorage — after the
+  // first run of the tab. It used to replay on every mount, so a reload or a
+  // return to LANDING cost the full ~4.25s wait each time.
   const [booting, setBooting] = useState(
     () =>
-      typeof window === "undefined" ||
-      !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      typeof window !== "undefined" &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
+      !bootAlreadySeen(),
   );
   const bootDone = useRef(false);
+  const robotLoaded = useRef(false);
   const endBoot = useCallback(() => {
     if (bootDone.current) return;
     bootDone.current = true;
+    try {
+      sessionStorage.setItem(BOOT_SEEN, "1");
+    } catch {
+      // Private-mode / storage-disabled: the intro just replays. Not worth
+      // failing the whole dashboard mount over.
+    }
     setBooting(false);
   }, []);
-  // Robot reported loaded → linger on it ~3s, then reveal + fly home.
+  // Robot reported loaded → linger on it ~3s, then reveal + fly home. Marking
+  // it loaded also stands the failsafe down: the failsafe counts from mount, so
+  // a scene that took >3s to load would otherwise get its linger cut short by a
+  // timer that was only ever meant to catch a robot that never arrives.
   const onRobotReady = useCallback(() => {
+    robotLoaded.current = true;
     setTimeout(endBoot, 3000);
   }, [endBoot]);
 
@@ -98,11 +126,15 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
   }, [booting, endBoot]);
 
   // Safety net: never leave the app trapped on the robot if it never loads
-  // (WASM blocked, CSP, offline). Reveal the homepage after 6s regardless.
+  // (WASM blocked, CSP, offline). Polls rather than firing blind at 6s so a
+  // scene that loaded slowly keeps the linger it was promised — once the robot
+  // is in, its own 3s timer owns the ending and this stops arming.
   useEffect(() => {
     if (!booting) return;
-    const t = setTimeout(endBoot, 6000);
-    return () => clearTimeout(t);
+    const t = setInterval(() => {
+      if (!robotLoaded.current) endBoot();
+    }, 6000);
+    return () => clearInterval(t);
   }, [booting, endBoot]);
 
   // While the robot is blown up and centered it can overflow the viewport — clip

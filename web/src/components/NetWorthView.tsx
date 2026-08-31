@@ -8,6 +8,7 @@ import {
   getHistory,
   getNetWorth,
   plaidExchange,
+  plaidRemove,
   plaidSync,
   upsertBalance,
   upsertHolding,
@@ -661,6 +662,27 @@ function PlaidPanel({ p, csrf, reload }: { p: PlaidStatus; csrf?: string; reload
             </div>
           )}
           {p.lastError && <div className="nw-nudge">Last sync error: {p.lastError}</div>}
+          {p.items.map((it) => (
+            <div className="nw-item-row" key={it.id}>
+              <span className="nw-item-name">{it.institution || "Linked bank"}</span>
+              {it.lastError && <span className="nw-item-err">{it.lastError}</span>}
+              <button
+                className="btn ghost danger"
+                type="button"
+                disabled={busy || !csrf}
+                onClick={() => {
+                  // Unlinking drops the item and its accounts/holdings (FK
+                  // cascade) but deliberately keeps nw_snapshots: those are
+                  // unattributed historical totals, and the step-down in net
+                  // worth after removing a bank is the truth, not a gap.
+                  if (!confirm(`Unlink ${it.institution || "this bank"}? Balances stop syncing and its accounts are removed. History is kept.`)) return;
+                  void run(() => plaidRemove(csrf!, it.id));
+                }}
+              >
+                UNLINK
+              </button>
+            </div>
+          ))}
           <div className="card-actions">
             <button className="btn" type="button" disabled={busy || !csrf} onClick={link}>
               {busy ? "Working..." : p.connected ? "Link another bank" : "Link a bank"}
