@@ -1,54 +1,69 @@
-// Package memgraph exposes the owner's long-term memory as one graph for an
-// Obsidian-style view. The single source of truth is the `mem` MCP server's
-// SQLite store (~/memory-mcp/memory.db): one flat FTS5 table
-// `memories(text, tags, created)`, rowid = the #id shown by recall(). Anything
-// worth remembering goes into mem; Nexus only mirrors it.
+// Package memgraph exposes the owner's long-term memory as one graph. The single
+// source of truth is the `mem` MCP server's markdown vault (~/memory-mcp/vault):
+// one .md per memory, named <id>-<slug>.md, with YAML frontmatter (id, created,
+// tags, supersedes) and the body as the text.
 //
-// The store has no explicit relations, so the graph is hub-and-spoke: each
-// memory is a node, each distinct tag becomes a hub node, and a memory links to
-// every tag it carries. Memories that share a tag therefore cluster together.
+// The graph has two node kinds and three edge kinds:
 //
-// Returns {nodes, links} for a force-directed canvas in the UI.
+//	node memory   one per .md file
+//	node tag      one per tag used by >= 2 memories (singleton tags would be
+//	              degree-1 pendants — noise; they ride along on the memory node's
+//	              Tags field for the detail panel instead)
+//	edge tag         memory -> tag hub. The structural backbone.
+//	edge supersedes  from the `supersedes:` frontmatter, resolved by id. Directed.
+//	edge ref         from [[slug|#N]] wikilinks in the body, resolved by the |#N
+//	                 alias — never by filename, because mem renames files whenever
+//	                 the text changes.
 //
-// ponytail: opens + scans the whole table on every /graph hit (single-user
-// store, low hundreds of rows at most). Add an mtime/poll cache only if it grows
-// past trivial. Opens read-only so the live Python writer is never blocked.
+// Bare `#N` in body text is deliberately NOT scraped: roughly half of those are
+// todo ids, prose ("the #1 tell") or deleted memories, so it would fabricate edges.
+//
+// Importance signals mirror what `mem` itself ranks on: `pinned` (a tag) floats to
+// the top, superseded memories sink below normal ones.
+//
+// Returns {nodes, links} for the force-directed canvas in the UI.
 package memgraph
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
-	_ "modernc.org/sqlite"
 )
 
 // Deps are the memgraph module's dependencies.
 type Deps struct {
-	DBPath string // mem's SQLite store; empty → ~/memory-mcp/memory.db
+	VaultPath string // mem's markdown vault; empty → ~/memory-mcp/vault
 }
 
 // Module implements integrations.Module.
 type Module struct {
-	dbPath string
+	vault string
+
+	mu     sync.Mutex
+	cached graph
+	stamp  string // vault fingerprint the cache was built from
+	warm   bool
 }
 
 // New builds the module. Empty path falls back to the known single-user
-// location of the mem MCP server's database under the home directory.
+// location of the mem MCP server's vault under the home directory.
 func New(d Deps) *Module {
-	p := strings.TrimSpace(d.DBPath)
+	p := strings.TrimSpace(d.VaultPath)
 	if p == "" {
 		if home, err := os.UserHomeDir(); err == nil {
-			p = filepath.Join(home, "memory-mcp", "memory.db")
+			p = filepath.Join(home, "memory-mcp", "vault")
 		}
 	}
-	return &Module{dbPath: p}
+	return &Module{vault: p}
 }
 
 func (m *Module) Name() string { return "memgraph" }
@@ -57,22 +72,28 @@ func (m *Module) Routes(r chi.Router) { r.Get("/graph", m.handleGraph) }
 
 func (m *Module) Data(_ context.Context) (any, error) {
 	g, _ := m.build()
-	return map[string]any{"label": "MEMORY", "title": "Memory graph", "available": m.dbPath != "", "nodes": len(g.Nodes)}, nil
+	return map[string]any{"label": "MEMORY", "title": "Memory graph", "available": m.vault != "", "nodes": len(g.Nodes)}, nil
 }
 
 type node struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Type        string `json:"type"`
-	Description string `json:"description"`
-	Source      string `json:"source"` // "mem" | "tag"
-	Created     string `json:"created,omitempty"`
-	Degree      int    `json:"degree"`
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	Type         string   `json:"type"`   // "memory" | "tag"
+	Source       string   `json:"source"` // "mem" | "tag"
+	Description  string   `json:"description"`
+	Chars        int      `json:"chars,omitempty"` // full body length; Description is clipped
+	Created      string   `json:"created,omitempty"`
+	Tags         []string `json:"tags,omitempty"` // every tag, including the singletons with no hub
+	Degree       int      `json:"degree"`
+	Pinned       bool     `json:"pinned,omitempty"`
+	Superseded   bool     `json:"superseded,omitempty"`
+	SupersededBy []string `json:"supersededBy,omitempty"`
 }
 
 type link struct {
 	Source string `json:"source"`
 	Target string `json:"target"`
+	Kind   string `json:"kind"` // "tag" | "supersedes" | "ref"
 }
 
 type graph struct {
@@ -91,67 +112,285 @@ func (m *Module) handleGraph(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(g)
 }
 
-// build reads mem's memories table and assembles a hub-and-spoke graph:
-// memory nodes plus a hub node per distinct tag, edges memory→tag.
+// memo is one parsed vault file.
+type memo struct {
+	id         string
+	created    string
+	tags       []string
+	body       string
+	supersedes []string
+	refs       []string // memory ids referenced by [[slug|#N]] wikilinks
+}
+
+const descMax = 280 // runes shipped to the client; the panel shows a snippet, not the essay
+
+var wikilink = regexp.MustCompile(`\[\[[^\]|]*\|#(\d+)\]\]`)
+
+// build reads the vault and assembles the graph. The result is cached against a
+// fingerprint of the directory listing (names + mtimes + sizes) so the UI's 3s
+// poll doesn't re-read and re-parse ~1.3 MB of markdown twenty times a minute.
 func (m *Module) build() (graph, error) {
-	g := graph{Nodes: []node{}, Links: []link{}}
-	if m.dbPath == "" {
+	if m.vault == "" {
+		return graph{Nodes: []node{}, Links: []link{}}, nil
+	}
+	entries, err := os.ReadDir(m.vault)
+	if err != nil {
+		return graph{Nodes: []node{}, Links: []link{}}, err
+	}
+
+	stamp := fingerprint(entries)
+	m.mu.Lock()
+	if m.warm && m.stamp == stamp {
+		g := m.cached
+		m.mu.Unlock()
 		return g, nil
 	}
-	// Read-only + busy timeout so we never contend with the live Python writer.
-	dsn := "file:" + m.dbPath + "?mode=ro&_pragma=busy_timeout(3000)&immutable=0"
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return g, err
-	}
-	defer db.Close()
+	m.mu.Unlock()
 
-	rows, err := db.Query("SELECT rowid, text, tags, created FROM memories ORDER BY rowid")
-	if err != nil {
-		return g, err
-	}
-	defer rows.Close()
+	g := m.assemble(entries)
 
-	byID := map[string]*node{}
-	var links []link
-	tagCount := map[string]int{}
+	m.mu.Lock()
+	m.cached, m.stamp, m.warm = g, stamp, true
+	m.mu.Unlock()
+	return g, nil
+}
 
-	for rows.Next() {
-		var id int
-		var text, tags, created string
-		if err := rows.Scan(&id, &text, &tags, &created); err != nil {
-			return g, err
+// fingerprint summarises the vault's on-disk state cheaply. Any write by
+// memstore changes a size or an mtime (and it renames on edit), so this misses
+// nothing a full reparse would catch.
+func fingerprint(entries []os.DirEntry) string {
+	var b strings.Builder
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
 		}
-		mid := "m" + strconv.Itoa(id)
-		n := node{
-			ID: mid, Title: snippet(text), Type: "memory",
-			Description: text, Source: "mem", Created: created,
+		b.WriteString(e.Name())
+		if fi, err := e.Info(); err == nil {
+			b.WriteByte(':')
+			b.WriteString(strconv.FormatInt(fi.ModTime().UnixNano(), 36))
+			b.WriteByte(':')
+			b.WriteString(strconv.FormatInt(fi.Size(), 36))
 		}
-		nn := n
-		byID[mid] = &nn
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
 
-		for _, t := range strings.Fields(tags) {
-			tid := "tag:" + t
-			if _, ok := byID[tid]; !ok {
-				byID[tid] = &node{ID: tid, Title: "#" + t, Type: "tag", Source: "tag"}
+func (m *Module) assemble(entries []os.DirEntry) graph {
+	g := graph{Nodes: []node{}, Links: []link{}}
+
+	// --- pass 1: parse every memory, count tag usage ---
+	var memos []memo
+	tagUse := map[string]int{}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".md") || name == "todos.md" || strings.HasPrefix(name, ".") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(m.vault, name))
+		if err != nil {
+			continue
+		}
+		mo := parseMemo(string(raw))
+		if mo.id == "" {
+			continue
+		}
+		memos = append(memos, mo)
+		seen := map[string]bool{}
+		for _, t := range mo.tags {
+			if !seen[t] {
+				seen[t] = true
+				tagUse[t]++
 			}
-			links = append(links, link{Source: mid, Target: tid})
-			tagCount[tid]++
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return g, err
+	sort.Slice(memos, func(i, j int) bool { return idLess(memos[i].id, memos[j].id) })
+
+	// --- pass 2: nodes ---
+	byID := map[string]*node{}
+	exists := map[string]bool{}
+	for _, mo := range memos {
+		exists["m"+mo.id] = true
+	}
+	// supersedes inverted: old id -> the ids that correct it.
+	supBy := map[string][]string{}
+	for _, mo := range memos {
+		for _, old := range mo.supersedes {
+			if exists["m"+old] {
+				supBy[old] = append(supBy[old], mo.id)
+			}
+		}
 	}
 
-	for _, l := range links {
-		g.Links = append(g.Links, l)
+	for _, mo := range memos {
+		id := "m" + mo.id
+		n := &node{
+			ID: id, Title: snippet(mo.body), Type: "memory", Source: "mem",
+			Description: clip(mo.body, descMax), Chars: len([]rune(mo.body)),
+			Created: mo.created, Tags: mo.tags,
+			Pinned:       hasTag(mo.tags, "pinned"),
+			SupersededBy: supBy[mo.id],
+		}
+		n.Superseded = len(n.SupersededBy) > 0
+		byID[id] = n
+	}
+
+	// Tag hubs, but only for tags used by 2+ memories. A tag used once is a
+	// degree-1 pendant that says nothing the memory's own panel doesn't.
+	var tagNames []string
+	for t, n := range tagUse {
+		if n >= 2 {
+			tagNames = append(tagNames, t)
+		}
+	}
+	sort.Strings(tagNames)
+	for _, t := range tagNames {
+		id := "tag:" + t
+		byID[id] = &node{ID: id, Title: "#" + t, Type: "tag", Source: "tag"}
+	}
+
+	// --- pass 3: links ---
+	seenEdge := map[string]bool{} // undirected dedupe across kinds; supersedes wins
+	add := func(src, dst, kind string) {
+		if src == dst || byID[src] == nil || byID[dst] == nil {
+			return
+		}
+		key := src + "\x00" + dst
+		rev := dst + "\x00" + src
+		if seenEdge[key] || seenEdge[rev] {
+			return
+		}
+		seenEdge[key] = true
+		g.Links = append(g.Links, link{Source: src, Target: dst, Kind: kind})
+	}
+	// supersedes first so an explicit correction is never shadowed by a wikilink.
+	for _, mo := range memos {
+		for _, old := range mo.supersedes {
+			add("m"+mo.id, "m"+old, "supersedes")
+		}
+	}
+	for _, mo := range memos {
+		for _, ref := range mo.refs {
+			add("m"+mo.id, "m"+ref, "ref")
+		}
+	}
+	for _, mo := range memos {
+		seen := map[string]bool{}
+		for _, t := range mo.tags {
+			if tagUse[t] < 2 || seen[t] {
+				continue
+			}
+			seen[t] = true
+			add("m"+mo.id, "tag:"+t, "tag")
+		}
+	}
+
+	for _, l := range g.Links {
 		byID[l.Source].Degree++
 		byID[l.Target].Degree++
 	}
-	for _, n := range byID {
-		g.Nodes = append(g.Nodes, *n)
+
+	// Deterministic node order: memories by numeric id, then tag hubs by name.
+	// A map range here would reshuffle the response on every request.
+	for _, mo := range memos {
+		g.Nodes = append(g.Nodes, *byID["m"+mo.id])
 	}
-	return g, nil
+	for _, t := range tagNames {
+		g.Nodes = append(g.Nodes, *byID["tag:"+t])
+	}
+	return g
+}
+
+func idLess(a, b string) bool {
+	ai, aerr := strconv.Atoi(a)
+	bi, berr := strconv.Atoi(b)
+	if aerr == nil && berr == nil {
+		return ai < bi
+	}
+	return a < b
+}
+
+func hasTag(tags []string, want string) bool {
+	for _, t := range tags {
+		if strings.EqualFold(t, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseMemo pulls id/created/tags/supersedes out of a memory file's leading YAML
+// block plus the body and its wikilink targets. Tolerates block-list or inline
+// `[a, b]` lists; an empty id means "not a memory file, skip it".
+func parseMemo(raw string) memo {
+	var mo memo
+	if !strings.HasPrefix(raw, "---") {
+		return mo
+	}
+	idx := strings.Index(raw, "\n---")
+	if idx < 0 {
+		return mo
+	}
+	head := raw[3:idx]
+	// Only the frontmatter fence's own newline is stripped. Trimming "-" too
+	// would eat a body that opens with a markdown list item.
+	body := strings.TrimLeft(raw[idx+4:], "\n")
+	mo.body = strings.TrimSpace(body)
+
+	var key string
+	for _, line := range strings.Split(head, "\n") {
+		trimmed := strings.TrimSpace(line)
+		indented := strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")
+		if indented && strings.HasPrefix(trimmed, "- ") {
+			switch key {
+			case "tags":
+				mo.tags = append(mo.tags, strings.TrimSpace(trimmed[2:]))
+				continue
+			case "supersedes":
+				mo.supersedes = append(mo.supersedes, strings.TrimSpace(trimmed[2:]))
+				continue
+			}
+		}
+		k, v, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		key = strings.TrimSpace(k)
+		val := strings.TrimSpace(v)
+		switch key {
+		case "id":
+			mo.id = val
+		case "created":
+			mo.created = val
+		case "tags":
+			mo.tags = append(mo.tags, listFields(val)...)
+		case "supersedes":
+			mo.supersedes = append(mo.supersedes, listFields(val)...)
+		}
+	}
+
+	seen := map[string]bool{}
+	for _, m := range wikilink.FindAllStringSubmatch(mo.body, -1) {
+		if !seen[m[1]] {
+			seen[m[1]] = true
+			mo.refs = append(mo.refs, m[1])
+		}
+	}
+	return mo
+}
+
+// listFields splits an inline YAML list (`[a, b]`) or a bare space-separated run.
+func listFields(val string) []string {
+	if val == "" {
+		return nil
+	}
+	var out []string
+	for _, t := range strings.FieldsFunc(strings.Trim(val, "[]"), func(r rune) bool { return r == ',' || r == ' ' }) {
+		if t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // snippet is the node label: the first line of the memory, trimmed to a
@@ -161,8 +400,15 @@ func snippet(text string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
-	if len(s) > 48 {
-		s = strings.TrimSpace(s[:48]) + "…"
+	return clip(s, 48)
+}
+
+// clip truncates on rune boundaries so the JSON never carries a split codepoint.
+func clip(s string, max int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= max {
+		return s
 	}
-	return s
+	return strings.TrimSpace(string(r[:max])) + "…"
 }

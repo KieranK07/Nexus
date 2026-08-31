@@ -436,17 +436,21 @@ export function toggleDevice(csrf: string, id: string, on: boolean): Promise<{ o
 export interface MemNode {
   id: string;
   title: string;
-  type: string;
-  description: string;
-  observations?: string[];
+  type: string; // "memory" | "tag"
+  description: string; // clipped to ~280 chars server-side
+  chars?: number; // full body length
   source?: string; // "mem" | "tag"
   created?: string;
+  tags?: string[]; // every tag, including singletons that get no hub node
   degree: number;
-  ghost?: boolean;
+  pinned?: boolean;
+  superseded?: boolean;
+  supersededBy?: string[];
 }
 export interface MemLink {
   source: string;
   target: string;
+  kind: "tag" | "supersedes" | "ref";
 }
 export interface MemGraph {
   nodes: MemNode[];

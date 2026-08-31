@@ -1,49 +1,81 @@
 import { useEffect, useRef, useState } from "react";
-import { getMemoryGraph, type MemGraph, type MemNode } from "../lib/api";
+import { getMemoryGraph, type MemGraph, type MemLink, type MemNode } from "../lib/api";
+import { bounds, reheat, seedPosition, settled, step, type FGLink, type FGNode } from "../lib/forcegraph";
 
-// MemoryGraph renders the owner's memory notes as an Obsidian-style force graph
-// on a canvas: nodes are notes (sized by link count, colored by type), edges are
-// [[wikilinks]]. It polls the backend so new memories appear in near real time.
-// The physics is a tiny built-in sim (repulsion + link springs + centering) —
-// no graph library for a few dozen nodes.
+// MemoryGraph draws the mem vault as a force graph on a canvas.
+//
+// Nodes: memories (hollow squares) and the tag hubs they share (bracketed mono
+// labels). Edges come from three real sources, not from guesswork — shared tags,
+// `supersedes:` frontmatter, and [[slug|#N]] wikilinks — and are drawn
+// differently so you can tell a structural tag link from an authored one.
+//
+// Importance is what `mem` itself ranks on: pinned memories are filled, memories
+// something has superseded fade back, recency drives stroke brightness, and
+// degree drives size. The layout lives in ../lib/forcegraph (headless, so it can
+// be asserted on — see forcegraph.check.ts).
 
-type SimNode = MemNode & { x: number; y: number; vx: number; vy: number; fx?: number; fy?: number };
-type SimLink = { source: SimNode; target: SimNode };
+type SimNode = MemNode &
+  FGNode & {
+    /** world-space half-extent, precomputed once per merge (never per frame). */
+    size: number;
+    /** 0..3 recency step. */
+    fresh: number;
+    label: string;
+  };
+type SimLink = FGLink<SimNode> & { kind: MemLink["kind"] };
 
-const COLORS: Record<string, string> = {
-  project: "#43d693",
-  user: "#6aa8e2",
-  feedback: "#e2b35f",
-  reference: "#a78bfa",
-  meta: "#7b818c",
-  memory: "#5fe0a6",
-  tag: "#e2b35f",
-  person: "#e06aa8",
-  entity: "#9aa0ab",
-  ghost: "#5b626e",
-};
-const colorFor = (t: string) => COLORS[t] ?? COLORS.memory;
+const POLL_MS = 15000; // the vault changes a couple of times a day, not a couple of times a minute
+const LABEL_DEGREE = 6; // memories at or above this always carry a label
 
-const POLL_MS = 3000;
+type Palette = ReturnType<typeof readPalette>;
+
+// Colours come from tokens.css at draw time, so the graph tracks the theme
+// instead of pinning a hex the design system has moved on from.
+function readPalette(el: HTMLElement) {
+  const cs = getComputedStyle(el);
+  const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+  return {
+    bg: v("--bg-elev", "#0d0e11"),
+    edge: v("--border", "#21242c"),
+    edgeStrong: v("--border-strong", "#2c313b"),
+    accent: v("--accent", "#3fb950"),
+    accentDim: v("--accent-dim", "#2f9e6e"),
+    fg: v("--fg", "#e8eaed"),
+    fgSoft: v("--fg-soft", "#b4b8c0"),
+    muted: v("--muted", "#7b818c"),
+    faint: v("--faint", "#4c515c"),
+    mono: v("--mono", "ui-monospace, monospace"),
+  };
+}
 
 export function MemoryGraph() {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const sim = useRef<{ nodes: SimNode[]; links: SimLink[] }>({ nodes: [], links: [] });
+  const sim = useRef<{ nodes: SimNode[]; links: SimLink[]; alpha: number }>({ nodes: [], links: [], alpha: 1 });
+  const byId = useRef(new Map<string, SimNode>());
   const view = useRef({ scale: 1, ox: 0, oy: 0 });
-  const drag = useRef<{ node: SimNode | null; panning: boolean; lx: number; ly: number }>({
-    node: null,
-    panning: false,
-    lx: 0,
-    ly: 0,
-  });
+  // Drag state is keyed by id, not by object reference: a poll rebuilds node
+  // data, and a reference held across that would leave the node pinned forever.
+  const drag = useRef({ id: "", panning: false, sx: 0, sy: 0, lx: 0, ly: 0 });
   const hover = useRef<SimNode | null>(null);
   const pinch = useRef<{ dist: number; cx: number; cy: number } | null>(null);
   const queryRef = useRef("");
+  const selRef = useRef<MemNode | null>(null); // mirrors `selected` so the sim effect never restarts
+  const fitWanted = useRef(true);
+  const fitRef = useRef<() => void>(() => {});
+  /** Something visual changed while the layout is frozen — redraw one frame.
+   *  Without this the tab would repaint 60×/s forever on a settled graph. */
+  const dirty = useRef(true);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<MemNode | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [empty, setEmpty] = useState(false);
+  const [stats, setStats] = useState({ nodes: 0, links: 0 });
+
+  const select = (n: MemNode | null) => {
+    selRef.current = n;
+    dirty.current = true;
+    setSelected(n);
+  };
 
   // --- data: fetch + poll, preserving positions of nodes that persist ---
   useEffect(() => {
@@ -52,8 +84,8 @@ export function MemoryGraph() {
       getMemoryGraph()
         .then((g: MemGraph) => {
           if (!live) return;
-          merge(sim.current, g);
-          setEmpty(g.nodes.length === 0);
+          if (merge(sim.current, byId.current, g)) fitWanted.current = true;
+          setStats({ nodes: g.nodes.length, links: g.links.length });
           setErr(null);
         })
         .catch((e) => live && setErr(String(e.message)));
@@ -65,11 +97,14 @@ export function MemoryGraph() {
     };
   }, []);
 
-  // --- physics + render loop ---
+  // --- physics + render loop. Deps are [] on purpose: everything mutable is in
+  // a ref, so clicking a node no longer tears the simulation down and restarts it.
   useEffect(() => {
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext("2d")!;
     let raf = 0;
+    let last = 0;
+    let pal = readPalette(canvas);
 
     const resize = () => {
       const wrap = wrapRef.current!;
@@ -79,147 +114,66 @@ export function MemoryGraph() {
       canvas.style.width = wrap.clientWidth + "px";
       canvas.style.height = wrap.clientHeight + "px";
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // center the world on first size
-      if (view.current.ox === 0 && view.current.oy === 0) {
-        view.current.ox = wrap.clientWidth / 2;
-        view.current.oy = wrap.clientHeight / 2;
-      }
+      pal = readPalette(canvas);
+      fitWanted.current = true;
+      dirty.current = true;
     };
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(wrapRef.current!);
 
-    const radius = (n: SimNode) => (n.ghost ? 4 : 6 + Math.min(10, n.degree * 2));
+    // fit frames the whole graph in the viewport. The old code left scale at 1
+    // with the layout settling several viewports wide, so the tab opened blank.
+    const fit = () => {
+      const { nodes } = sim.current;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (nodes.length === 0 || w === 0 || h === 0) return;
+      const b = bounds(nodes);
+      const pad = 48;
+      const s = Math.min((w - pad * 2) / Math.max(1, b.x1 - b.x0), (h - pad * 2) / Math.max(1, b.y1 - b.y0));
+      view.current.scale = Math.max(0.2, Math.min(2.5, s));
+      view.current.ox = w / 2 - ((b.x0 + b.x1) / 2) * view.current.scale;
+      view.current.oy = h / 2 - ((b.y0 + b.y1) / 2) * view.current.scale;
+      dirty.current = true;
+    };
+    fitRef.current = fit;
 
-    const tick = () => {
-      const { nodes, links } = sim.current;
-      // repulsion (all pairs)
-      for (let i = 0; i < nodes.length; i++) {
-        const a = nodes[i];
-        for (let j = i + 1; j < nodes.length; j++) {
-          const b = nodes[j];
-          let dx = a.x - b.x,
-            dy = a.y - b.y;
-          let d2 = dx * dx + dy * dy || 0.01;
-          const f = 7000 / d2;
-          const d = Math.sqrt(d2);
-          const fx = (dx / d) * f,
-            fy = (dy / d) * f;
-          a.vx += fx;
-          a.vy += fy;
-          b.vx -= fx;
-          b.vy -= fy;
-        }
+    const tick = (t: number) => {
+      const dt = last ? (t - last) / 1000 : 1 / 60;
+      last = t;
+      const s = sim.current;
+      const running = !settled(s) || !!drag.current.id;
+      if (running) step(s, dt);
+      else if (fitWanted.current) {
+        fitWanted.current = false;
+        fit();
+        dirty.current = true;
       }
-      // link springs
-      for (const l of links) {
-        let dx = l.target.x - l.source.x,
-          dy = l.target.y - l.source.y;
-        const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
-        const f = (d - 110) * 0.015;
-        const fx = (dx / d) * f,
-          fy = (dy / d) * f;
-        l.source.vx += fx;
-        l.source.vy += fy;
-        l.target.vx -= fx;
-        l.target.vy -= fy;
+      if (running || dirty.current) {
+        dirty.current = false;
+        draw(ctx, canvas, s, view.current, pal, {
+          hover: hover.current,
+          selected: selRef.current,
+          query: queryRef.current,
+        });
       }
-      // centering + integrate
-      for (const n of nodes) {
-        n.vx += -n.x * 0.004;
-        n.vy += -n.y * 0.004;
-        n.vx *= 0.86;
-        n.vy *= 0.86;
-        if (n.fx !== undefined) {
-          n.x = n.fx;
-          n.y = n.fy!;
-        } else {
-          n.x += n.vx;
-          n.y += n.vy;
-        }
-      }
-      draw();
       raf = requestAnimationFrame(tick);
     };
 
-    const draw = () => {
-      const { nodes, links } = sim.current;
-      const { scale, ox, oy } = view.current;
-      const w = canvas.clientWidth,
-        h = canvas.clientHeight;
-      ctx.clearRect(0, 0, w, h);
-      const sx = (x: number) => x * scale + ox;
-      const sy = (y: number) => y * scale + oy;
-      const hot = hover.current ?? (selected ? nodes.find((n) => n.id === selected.id) ?? null : null);
-      const q = queryRef.current.trim().toLowerCase();
-      const matches = (n: SimNode) =>
-        !q || n.title.toLowerCase().includes(q) || (n.description ?? "").toLowerCase().includes(q);
-      const adj = new Set<string>();
-      if (hot) {
-        adj.add(hot.id);
-        for (const l of links) {
-          if (l.source.id === hot.id) adj.add(l.target.id);
-          if (l.target.id === hot.id) adj.add(l.source.id);
-        }
-      }
-
-      // edges
-      for (const l of links) {
-        const on = hot && (l.source.id === hot.id || l.target.id === hot.id);
-        ctx.strokeStyle = on ? "rgba(95,224,166,0.55)" : "rgba(123,129,140,0.18)";
-        ctx.lineWidth = on ? 1.6 : 1;
-        ctx.beginPath();
-        ctx.moveTo(sx(l.source.x), sy(l.source.y));
-        ctx.lineTo(sx(l.target.x), sy(l.target.y));
-        ctx.stroke();
-      }
-
-      // nodes
-      for (const n of nodes) {
-        const r = radius(n) * scale;
-        const dim = (hot && !adj.has(n.id)) || (q !== "" && !matches(n));
-        const c = colorFor(n.type);
-        ctx.globalAlpha = dim ? 0.25 : 1;
-        if (n.ghost) {
-          ctx.beginPath();
-          ctx.arc(sx(n.x), sy(n.y), r, 0, Math.PI * 2);
-          ctx.strokeStyle = c;
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        } else {
-          ctx.beginPath();
-          ctx.arc(sx(n.x), sy(n.y), r, 0, Math.PI * 2);
-          ctx.fillStyle = c;
-          ctx.shadowColor = c;
-          ctx.shadowBlur = hot && adj.has(n.id) ? 16 : 6;
-          ctx.fill();
-          ctx.shadowBlur = 0;
-        }
-        if (selected && selected.id === n.id) {
-          ctx.beginPath();
-          ctx.arc(sx(n.x), sy(n.y), r + 4, 0, Math.PI * 2);
-          ctx.strokeStyle = "#e8eaed";
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-        // label: big/hovered nodes, search matches, else only when zoomed/hovered
-        if (!n.ghost && (scale > 0.8 || (hot && adj.has(n.id)) || (q !== "" && matches(n)))) {
-          ctx.globalAlpha = dim ? 0.3 : 0.92;
-          ctx.fillStyle = "#b4b8c0";
-          ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
-          ctx.textAlign = "center";
-          ctx.fillText(n.title, sx(n.x), sy(n.y) + r + 12);
-        }
-        ctx.globalAlpha = 1;
-      }
-    };
-
     raf = requestAnimationFrame(tick);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement) return;
+      if (e.key === "f") fit();
+      if (e.key === "Escape") select(null);
+    };
+    window.addEventListener("keydown", onKey);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      window.removeEventListener("keydown", onKey);
     };
-  }, [selected]);
+  }, []);
 
   // --- pointer interaction ---
   const worldAt = (clientX: number, clientY: number) => {
@@ -229,13 +183,12 @@ export function MemoryGraph() {
   };
   const nodeAt = (clientX: number, clientY: number): SimNode | null => {
     const p = worldAt(clientX, clientY);
+    const slop = 6 / view.current.scale; // screen-space slop, so grabbing works at any zoom
     let best: SimNode | null = null;
     let bd = Infinity;
     for (const n of sim.current.nodes) {
-      const dx = n.x - p.x,
-        dy = n.y - p.y;
-      const d = Math.hypot(dx, dy);
-      const r = (n.ghost ? 4 : 6 + Math.min(10, n.degree * 2)) + 6;
+      const d = Math.hypot(n.x - p.x, n.y - p.y);
+      const r = n.size + slop;
       if (d < r && d < bd) {
         bd = d;
         best = n;
@@ -247,64 +200,90 @@ export function MemoryGraph() {
   const downAt = (x: number, y: number) => {
     const n = nodeAt(x, y);
     if (n) {
-      drag.current.node = n;
+      drag.current.id = n.id;
       n.fx = n.x;
       n.fy = n.y;
+      n.vx = 0; // don't carry momentum into the pin
+      n.vy = 0;
     } else {
       drag.current.panning = true;
     }
+    // sx/sy is the gesture origin (used to tell a tap from a drag); lx/ly is the
+    // incremental pan cursor. Sharing one pair made every pan register as a tap.
+    drag.current.sx = x;
+    drag.current.sy = y;
     drag.current.lx = x;
     drag.current.ly = y;
   };
   const moveAt = (x: number, y: number, hovering: boolean) => {
-    if (drag.current.node) {
+    const held = drag.current.id ? byId.current.get(drag.current.id) : null;
+    if (held) {
       const p = worldAt(x, y);
-      drag.current.node.fx = p.x;
-      drag.current.node.fy = p.y;
+      held.fx = p.x;
+      held.fy = p.y;
+      reheat(sim.current, 0.3);
     } else if (drag.current.panning) {
       view.current.ox += x - drag.current.lx;
       view.current.oy += y - drag.current.ly;
       drag.current.lx = x;
       drag.current.ly = y;
+      dirty.current = true;
     } else if (hovering) {
+      const was = hover.current;
       hover.current = nodeAt(x, y);
+      if (was !== hover.current) dirty.current = true;
       if (canvasRef.current) canvasRef.current.style.cursor = hover.current ? "pointer" : "grab";
     }
   };
   const upAt = (x: number, y: number) => {
-    const moved = Math.hypot(x - drag.current.lx, y - drag.current.ly);
-    if (drag.current.node) {
-      if (moved < 4) setSelected(drag.current.node); // a tap, not a drag
-      drag.current.node.fx = undefined;
-      drag.current.node.fy = undefined;
+    const moved = Math.hypot(x - drag.current.sx, y - drag.current.sy);
+    const held = drag.current.id ? byId.current.get(drag.current.id) : null;
+    if (held) {
+      if (moved < 4) select(held);
+      held.fx = undefined;
+      held.fy = undefined;
     } else if (drag.current.panning && moved < 4) {
-      setSelected(null);
+      select(null);
     }
-    drag.current.node = null;
+    drag.current.id = "";
     drag.current.panning = false;
   };
   // zoomAt scales toward a screen point (mouse cursor or pinch midpoint).
   const zoomAt = (sx: number, sy: number, factor: number) => {
     const rect = canvasRef.current!.getBoundingClientRect();
-    const mx = sx - rect.left,
-      my = sy - rect.top;
+    const mx = sx - rect.left;
+    const my = sy - rect.top;
     const v = view.current;
-    const ns = Math.max(0.3, Math.min(3, v.scale * factor));
+    const ns = Math.max(0.2, Math.min(4, v.scale * factor));
     v.ox = mx - ((mx - v.ox) * ns) / v.scale;
     v.oy = my - ((my - v.oy) * ns) / v.scale;
     v.scale = ns;
+    dirty.current = true;
   };
 
   const onDown = (e: React.MouseEvent) => downAt(e.clientX, e.clientY);
   const onMove = (e: React.MouseEvent) => moveAt(e.clientX, e.clientY, true);
   const onUp = (e: React.MouseEvent) => upAt(e.clientX, e.clientY);
+  // Leaving the canvas cancels the gesture. It must not run upAt: that used to
+  // classify the exit as a tap and silently clear the selection.
+  const onLeave = () => {
+    hover.current = null;
+    dirty.current = true;
+    const held = drag.current.id ? byId.current.get(drag.current.id) : null;
+    if (held) {
+      held.fx = undefined;
+      held.fy = undefined;
+    }
+    drag.current.id = "";
+    drag.current.panning = false;
+  };
   const onWheel = (e: React.WheelEvent) => zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.1 : 1 / 1.1);
 
   // Touch: one finger pans/drags, two fingers pinch-zoom. touch-action:none on the
   // canvas (CSS) stops the browser hijacking these as scroll/zoom gestures.
   const pinchOf = (t: React.TouchList) => {
-    const a = t[0],
-      b = t[1];
+    const a = t[0];
+    const b = t[1];
     return {
       dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
       cx: (a.clientX + b.clientX) / 2,
@@ -314,7 +293,12 @@ export function MemoryGraph() {
   const onTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length === 2) {
       pinch.current = pinchOf(e.touches);
-      drag.current.node = null;
+      const held = drag.current.id ? byId.current.get(drag.current.id) : null;
+      if (held) {
+        held.fx = undefined;
+        held.fy = undefined;
+      }
+      drag.current.id = "";
       drag.current.panning = false;
     } else if (e.touches.length === 1) {
       downAt(e.touches[0].clientX, e.touches[0].clientY);
@@ -337,30 +321,33 @@ export function MemoryGraph() {
     }
   };
 
+  const sel = selected;
   return (
     <div className="memg">
       <div className="memg-head">
-        <h2 className="card-title">Memory graph</h2>
+        <h2 className="memg-title">MEMORY</h2>
+        <span className="memg-count">
+          {stats.nodes} nodes / {stats.links} edges
+        </span>
+        <div className="memg-key">
+          <span className="memg-k memg-k-tag">tag</span>
+          <span className="memg-k memg-k-ref">ref</span>
+          <span className="memg-k memg-k-sup">supersedes</span>
+        </div>
         <input
           className="input memg-search"
           type="search"
-          placeholder="Search notes…"
+          placeholder="/ filter"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
             queryRef.current = e.target.value;
+            dirty.current = true;
           }}
         />
-        <div className="memg-legend">
-          {Object.entries({ memory: "memory", tag: "tag" }).map(
-            ([t, label]) => (
-              <span className="memg-leg" key={t}>
-                <i style={{ background: colorFor(t) }} />
-                {label}
-              </span>
-            ),
-          )}
-        </div>
+        <button type="button" className="memg-fit" onClick={() => fitRef.current()} title="fit to view (f)">
+          [fit]
+        </button>
       </div>
 
       <div className="memg-stage" ref={wrapRef}>
@@ -370,40 +357,40 @@ export function MemoryGraph() {
           onMouseDown={onDown}
           onMouseMove={onMove}
           onMouseUp={onUp}
-          onMouseLeave={onUp}
+          onMouseLeave={onLeave}
           onWheel={onWheel}
           onTouchStart={onTouchStart}
           onTouchMove={onTouchMove}
           onTouchEnd={onTouchEnd}
         />
-        {empty && <div className="memg-empty">No memory notes yet — they’ll appear here as they’re saved.</div>}
+        {stats.nodes === 0 && !err && <div className="memg-empty">no memories in vault</div>}
         {err && <div className="memg-err">{err}</div>}
 
-        {selected && (
+        {sel && (
           <aside className="memg-panel">
-            <button type="button" className="memg-x" onClick={() => setSelected(null)} title="Close">
-              ×
+            <button type="button" className="memg-x" onClick={() => select(null)} title="close (esc)">
+              [x]
             </button>
-            <div className="memg-panel-type" style={{ color: colorFor(selected.type) }}>
-              {selected.ghost ? "unresolved link" : selected.type}
+            <div className="memg-panel-type">
+              {sel.type === "tag" ? "tag hub" : sel.pinned ? "memory · pinned" : "memory"}
             </div>
-            <h3 className="memg-panel-title">{selected.title}</h3>
-            {selected.observations && selected.observations.length > 0 ? (
-              <ul className="memg-panel-obs">
-                {selected.observations.map((o, i) => (
-                  <li key={i}>{o}</li>
+            <h3 className="memg-panel-title">{sel.title}</h3>
+            {sel.description && <p className="memg-panel-desc">{sel.description}</p>}
+            {sel.tags && sel.tags.length > 0 && (
+              <div className="memg-panel-tags">
+                {sel.tags.map((t) => (
+                  <span key={t}>#{t}</span>
                 ))}
-              </ul>
-            ) : (
-              selected.description && <p className="memg-panel-desc">{selected.description}</p>
-            )}
-            {!selected.ghost && (
-              <div className="memg-panel-meta">
-                {selected.source === "tag" ? "tag" : "memory"}
-                {selected.created ? ` · ${selected.created}` : ""} · {selected.degree} link
-                {selected.degree === 1 ? "" : "s"}
               </div>
             )}
+            {sel.superseded && (
+              <div className="memg-panel-sup">superseded by {sel.supersededBy?.map((i) => "#" + i).join(", ")}</div>
+            )}
+            <div className="memg-panel-meta">
+              {sel.created ? sel.created + " · " : ""}
+              {sel.degree} link{sel.degree === 1 ? "" : "s"}
+              {sel.chars ? ` · ${sel.chars} chars` : ""}
+            </div>
           </aside>
         )}
       </div>
@@ -411,23 +398,170 @@ export function MemoryGraph() {
   );
 }
 
-// merge folds fresh graph data into the running sim, keeping the positions of
-// nodes that still exist so the layout doesn't jump on every poll.
-function merge(state: { nodes: SimNode[]; links: SimLink[] }, g: MemGraph) {
-  const prev = new Map(state.nodes.map((n) => [n.id, n]));
-  const nodes: SimNode[] = g.nodes.map((n) => {
-    const p = prev.get(n.id);
-    return p
-      ? { ...p, ...n }
-      : { ...n, x: (Math.random() - 0.5) * 200, y: (Math.random() - 0.5) * 200, vx: 0, vy: 0 };
+// --- rendering -------------------------------------------------------------
+
+function draw(
+  ctx: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  s: { nodes: SimNode[]; links: SimLink[] },
+  view: { scale: number; ox: number; oy: number },
+  pal: Palette,
+  ui: { hover: SimNode | null; selected: MemNode | null; query: string },
+) {
+  const { nodes, links } = s;
+  const { scale, ox, oy } = view;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  ctx.clearRect(0, 0, w, h);
+
+  const sx = (x: number) => x * scale + ox;
+  const sy = (y: number) => y * scale + oy;
+  const hot = ui.hover ?? (ui.selected ? nodes.find((n) => n.id === ui.selected!.id) ?? null : null);
+  const q = ui.query.trim().toLowerCase();
+  const matches = (n: SimNode) =>
+    !q || n.title.toLowerCase().includes(q) || (n.description ?? "").toLowerCase().includes(q);
+
+  const adj = new Set<string>();
+  if (hot) {
+    adj.add(hot.id);
+    for (const l of links) {
+      if (l.source.id === hot.id) adj.add(l.target.id);
+      if (l.target.id === hot.id) adj.add(l.source.id);
+    }
+  }
+  const dimmed = (n: SimNode) => (hot && !adj.has(n.id)) || (q !== "" && !matches(n));
+
+  // --- edges: hairlines, one style per source of truth ---
+  ctx.lineWidth = 1;
+  for (const l of links) {
+    const lit = !!hot && adj.has(l.source.id) && adj.has(l.target.id);
+    const faded = (hot && !lit) || (q !== "" && !matches(l.source) && !matches(l.target));
+    ctx.globalAlpha = faded ? 0.12 : lit ? 1 : 0.55;
+    ctx.strokeStyle = lit ? pal.accent : l.kind === "tag" ? pal.edge : pal.edgeStrong;
+    ctx.setLineDash(l.kind === "supersedes" ? [4, 3] : []);
+    const x0 = sx(l.source.x);
+    const y0 = sy(l.source.y);
+    const x1 = sx(l.target.x);
+    const y1 = sy(l.target.y);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    if (l.kind === "supersedes") arrow(ctx, x0, y0, x1, y1, l.target.size * scale + 3);
+  }
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  // --- nodes ---
+  const showAllLabels = scale > 1.1;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const n of nodes) {
+    const dim = dimmed(n);
+    ctx.globalAlpha = dim ? 0.18 : n.superseded ? 0.5 : 1;
+    const x = sx(n.x);
+    const y = sy(n.y);
+    const isHot = hot?.id === n.id;
+
+    if (n.type === "tag") {
+      // A tag hub is a name, so draw the name — a dot would say nothing.
+      ctx.font = `${Math.max(9, Math.min(15, 11 * scale))}px ${pal.mono}`;
+      ctx.fillStyle = isHot ? pal.accent : adj.has(n.id) ? pal.fg : pal.fgSoft;
+      ctx.fillText(n.label, x, y);
+    } else {
+      const r = Math.max(2, n.size * scale);
+      // Recency drives stroke brightness; pinned memories are filled solid.
+      const stroke = isHot ? pal.accent : [pal.faint, pal.muted, pal.fgSoft, pal.fg][n.fresh];
+      ctx.lineWidth = 1;
+      if (n.pinned) {
+        ctx.fillStyle = isHot ? pal.accent : pal.accentDim;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      } else {
+        ctx.strokeStyle = stroke;
+        ctx.strokeRect(Math.round(x - r) + 0.5, Math.round(y - r) + 0.5, r * 2, r * 2);
+      }
+      if (isHot) {
+        ctx.strokeStyle = pal.accent;
+        ctx.strokeRect(Math.round(x - r) - 2.5, Math.round(y - r) - 2.5, r * 2 + 6, r * 2 + 6);
+      }
+      if (isHot || showAllLabels || n.degree >= LABEL_DEGREE) {
+        ctx.font = `${Math.max(8, Math.min(13, 10 * scale))}px ${pal.mono}`;
+        ctx.fillStyle = isHot ? pal.fg : pal.muted;
+        ctx.fillText(n.label, x, y + r + 8);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+// arrow marks the head of a directed (supersedes) edge, back off the target node.
+function arrow(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, back: number) {
+  const a = Math.atan2(y1 - y0, x1 - x0);
+  const tx = x1 - Math.cos(a) * back;
+  const ty = y1 - Math.sin(a) * back;
+  ctx.beginPath();
+  ctx.moveTo(tx, ty);
+  ctx.lineTo(tx - Math.cos(a - 0.4) * 6, ty - Math.sin(a - 0.4) * 6);
+  ctx.moveTo(tx, ty);
+  ctx.lineTo(tx - Math.cos(a + 0.4) * 6, ty - Math.sin(a + 0.4) * 6);
+  ctx.stroke();
+}
+
+// --- merge -----------------------------------------------------------------
+
+// merge folds fresh graph data into the running sim. Existing nodes are updated
+// in place so link and drag references stay valid across a poll. Returns true if
+// the graph's shape changed (which reheats the layout and asks for a refit).
+function merge(
+  state: { nodes: SimNode[]; links: SimLink[]; alpha: number },
+  index: Map<string, SimNode>,
+  g: MemGraph,
+): boolean {
+  // Degree drives size on a sqrt scale clipped at the 90th percentile: degree is
+  // power-law, and dividing by the max (34) collapsed every node into a 1px band.
+  const degrees = g.nodes.map((n) => n.degree).sort((a, b) => a - b);
+  const p90 = Math.max(1, degrees[Math.floor(degrees.length * 0.9)] ?? 1);
+  const dates = g.nodes.map((n) => n.created ?? "").filter(Boolean).sort();
+  const oldest = dates[0] ?? "";
+  const newest = dates[dates.length - 1] ?? "";
+
+  let changed = state.nodes.length !== g.nodes.length || state.links.length !== g.links.length;
+  const next: SimNode[] = [];
+  const seen = new Set<string>();
+  g.nodes.forEach((n, i) => {
+    seen.add(n.id);
+    let sn = index.get(n.id);
+    if (!sn) {
+      changed = true;
+      const p = seedPosition(i); // deterministic, and provably never coincident
+      sn = { ...n, x: p.x, y: p.y, vx: 0, vy: 0, ax: 0, ay: 0, size: 0, fresh: 0, label: "" } as SimNode;
+      index.set(n.id, sn);
+    } else {
+      Object.assign(sn, n); // keeps x/y/v/a/f — those aren't MemNode fields
+    }
+    sn.size = n.type === "tag" ? Math.max(6, n.title.length * 2.6) : 3 + 6 * Math.min(1, Math.sqrt(n.degree / p90));
+    sn.fresh = rank(n.created, oldest, newest);
+    sn.label = n.type === "tag" ? `[${n.title.replace(/^#/, "")}]` : n.title;
+    next.push(sn);
   });
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const id of index.keys()) if (!seen.has(id)) index.delete(id);
+
   const links: SimLink[] = [];
   for (const l of g.links) {
-    const s = byId.get(l.source),
-      t = byId.get(l.target);
-    if (s && t) links.push({ source: s, target: t });
+    const src = index.get(l.source);
+    const tgt = index.get(l.target);
+    if (src && tgt) links.push({ source: src, target: tgt, kind: l.kind });
   }
-  state.nodes = nodes;
+  state.nodes = next;
   state.links = links;
+  if (changed) reheat(state, 1);
+  return changed;
+}
+
+// rank buckets a created date into one of four recency steps.
+function rank(created: string | undefined, oldest: string, newest: string): number {
+  if (!created || !oldest || oldest === newest) return 3;
+  const t = (Date.parse(created) - Date.parse(oldest)) / (Date.parse(newest) - Date.parse(oldest));
+  if (!Number.isFinite(t)) return 3;
+  return Math.max(0, Math.min(3, Math.floor(t * 4)));
 }
