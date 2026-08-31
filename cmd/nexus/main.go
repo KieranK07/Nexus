@@ -30,6 +30,7 @@ import (
 	"nexus/internal/integrations/networth"
 	"nexus/internal/integrations/smartthings"
 	"nexus/internal/integrations/terminal"
+	"nexus/internal/mcp"
 	"nexus/internal/memory"
 	"nexus/internal/server"
 )
@@ -243,11 +244,11 @@ func run() error {
 		log.Print("smartthings: SMARTTHINGS_CLIENT_ID/SECRET unset — SmartThings disabled")
 	}
 
-	// Memory graph: the mem MCP server's store as an Obsidian-style graph (the
-	// single source of truth for long-term memory). NEXUS_MEMORY_DB overrides the
-	// default location (~/memory-mcp/memory.db).
+	// Memory graph: the mem MCP server's markdown vault as an Obsidian-style graph
+	// (the single source of truth for long-term memory). NEXUS_MEMORY_VAULT
+	// overrides the default location (~/memory-mcp/vault).
 	registry.Register(memgraph.New(memgraph.Deps{
-		DBPath: os.Getenv("NEXUS_MEMORY_DB"),
+		VaultPath: os.Getenv("NEXUS_MEMORY_VAULT"),
 	}))
 	log.Print("memgraph: memory graph module enabled")
 	if cfg.CCBaseDir != "" {
@@ -256,7 +257,14 @@ func run() error {
 		log.Print("terminal: NEXUS_CC_BASE_DIR unset — terminal endpoints return a clear error until set")
 	}
 
-	srv := server.New(cfg, auditor, authSvc, registry, oauthProvider, stProvider)
+	// mcp.Calendar as a typed-nil *google.Service inside a non-nil interface would
+	// compare != nil and defeat mcp.go's `h.cal == nil` gate, so only assign it
+	// when Google is actually configured.
+	var cal mcp.Calendar
+	if googleSvc != nil {
+		cal = googleSvc
+	}
+	srv := server.New(cfg, auditor, authSvc, registry, cal, oauthProvider, stProvider)
 
 	// Loopback only — never 0.0.0.0. The tunnel reaches us on 127.0.0.1.
 	addr := net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", cfg.Port))

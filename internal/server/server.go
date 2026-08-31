@@ -37,14 +37,17 @@ type Server struct {
 	audit    *audit.Logger
 	auth     *auth.Service
 	registry *integrations.Registry
+	cal      mcp.Calendar    // read-only calendar MCP tools; nil when Google isn't configured
 	oauth    []OAuthProvider // OAuth integrations (Google, SmartThings, …); may be empty
 	mux      http.Handler
 }
 
-// New constructs the server and its routes. Any number of OAuth providers may be
-// passed (nil ones are ignored); with none, no OAuth routes are mounted.
-func New(cfg *config.Config, auditor *audit.Logger, authSvc *auth.Service, registry *integrations.Registry, oauth ...OAuthProvider) *Server {
-	s := &Server{cfg: cfg, audit: auditor, auth: authSvc, registry: registry}
+// New constructs the server and its routes. cal may be nil (Google not
+// configured), in which case the calendar_* MCP tools are omitted. Any number
+// of OAuth providers may be passed (nil ones are ignored); with none, no OAuth
+// routes are mounted.
+func New(cfg *config.Config, auditor *audit.Logger, authSvc *auth.Service, registry *integrations.Registry, cal mcp.Calendar, oauth ...OAuthProvider) *Server {
+	s := &Server{cfg: cfg, audit: auditor, auth: authSvc, registry: registry, cal: cal}
 	for _, p := range oauth {
 		if p != nil {
 			s.oauth = append(s.oauth, p)
@@ -70,7 +73,7 @@ func (s *Server) routes() http.Handler {
 	// the secret path token is the gate — same model as the memory MCP server.
 	// Only mounted when NEXUS_MCP_TOKEN is set (opt-in).
 	if s.cfg.MCPToken != "" {
-		mcp.New(s.cfg.Origin, s.cfg.MCPToken, s.registry, s.audit).Mount(r)
+		mcp.New(s.cfg.Origin, s.cfg.MCPToken, s.registry, s.audit, s.cal).Mount(r)
 	}
 
 	// Public health check (no auth, used by tunnel/service probes).

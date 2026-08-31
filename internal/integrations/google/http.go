@@ -59,6 +59,40 @@ func (s *Service) apiPostJSON(ctx context.Context, endpoint string, body, out an
 	return s.do(req, out)
 }
 
+// apiPatch performs an authenticated PATCH with a JSON body and optionally
+// decodes the JSON response into out (out may be nil).
+func (s *Service) apiPatch(ctx context.Context, endpoint string, body, out any) error {
+	token, err := s.mgr.accessToken(ctx)
+	if err != nil {
+		return err
+	}
+	blob, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, endpoint, bytes.NewReader(blob))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	return s.do(req, out)
+}
+
+// apiDelete performs an authenticated DELETE and discards the response body.
+func (s *Service) apiDelete(ctx context.Context, endpoint string) error {
+	token, err := s.mgr.accessToken(ctx)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	return s.do(req, nil)
+}
+
 // do executes req and decodes a successful JSON response into out. Non-2xx
 // responses become errors; callers treat these as transient and skip+log.
 func (s *Service) do(req *http.Request, out any) error {

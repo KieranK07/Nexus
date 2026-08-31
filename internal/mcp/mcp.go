@@ -69,6 +69,21 @@ type Detailer interface {
 	MCPData(ctx context.Context) (any, error)
 }
 
+// Calendar is the read-only calendar surface exposed as dedicated MCP tools
+// (calendar_*, below), unlike the generic list_sources/query pair — these need
+// typed args (event id, time range, ...) that don't fit the generic module
+// Data() shape. Implemented by *google.Service; nil when Google isn't
+// configured, in which case the calendar_* tools aren't advertised.
+//
+// Deliberately read-only: the interface is the choke point, so a write tool
+// can't be re-added to this endpoint without also widening this contract.
+type Calendar interface {
+	ListCalendars(ctx context.Context) (any, error)
+	ListEvents(ctx context.Context, calID, timeMin, timeMax, query string) (any, error)
+	GetEvent(ctx context.Context, calID, eventID string) (any, error)
+	FreeBusy(ctx context.Context, calIDs []string, timeMin, timeMax string) (any, error)
+}
+
 // Handler serves the MCP endpoint and its OAuth shim.
 type Handler struct {
 	origin  string // public origin, e.g. https://dash.example.com (OAuth metadata)
@@ -76,6 +91,7 @@ type Handler struct {
 	signKey []byte // HMAC key for bearer tokens, derived from token
 	reg     *integrations.Registry
 	audit   *audit.Logger
+	cal     Calendar // nil when Google isn't configured
 
 	mu        sync.Mutex
 	authCodes map[string]authCode // OAuth authorization codes, evicted on expiry
@@ -87,8 +103,9 @@ type authCode struct {
 }
 
 // New builds an MCP handler bound to the given public origin, secret path token,
-// module registry, and audit logger (auditor may be nil).
-func New(origin, token string, reg *integrations.Registry, auditor *audit.Logger) *Handler {
+// module registry, and audit logger (auditor may be nil). cal may be nil (Google
+// not configured), in which case the calendar_* tools are omitted.
+func New(origin, token string, reg *integrations.Registry, auditor *audit.Logger, cal Calendar) *Handler {
 	sum := sha256.Sum256(append([]byte("nexus-mcp-sign\x00"), token...))
 	return &Handler{
 		origin:    strings.TrimRight(origin, "/"),
@@ -96,6 +113,7 @@ func New(origin, token string, reg *integrations.Registry, auditor *audit.Logger
 		signKey:   sum[:],
 		reg:       reg,
 		audit:     auditor,
+		cal:       cal,
 		authCodes: map[string]authCode{},
 	}
 }
@@ -191,7 +209,7 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		resp.Result = map[string]any{"tools": tools}
+		resp.Result = map[string]any{"tools": h.toolsList()}
 	case "tools/call":
 		resp.Result = h.toolsCall(r.Context(), req.Params, clientIP(r))
 	default:
@@ -216,9 +234,10 @@ func (h *Handler) initialize(params json.RawMessage) any {
 	}
 }
 
-// tools is the static tool list. Both tools are generic over the registry, so
-// new modules need no MCP changes.
-var tools = []any{
+// baseTools are always advertised: list_sources/query are generic over the
+// registry (new modules need no MCP changes), discord_post is a one-off action
+// tool in the same spirit as the calendar_* tools below.
+var baseTools = []any{
 	map[string]any{
 		"name":        "list_sources",
 		"description": "List every data source Nexus integrates (money, email, calendar, home devices, terminal, and more). Returns source names to pass to `query`.",
@@ -249,17 +268,133 @@ var tools = []any{
 	},
 }
 
+// calendarTools are only advertised when h.cal != nil (Google configured).
+// calendarId is optional everywhere (defaults to the primary calendar); times
+// are RFC3339. Unlike query(source="calendar")'s dashboard-card summary, these
+// give an agent the full read/write surface: get/list/search/freebusy plus
+// create/update/delete/RSVP.
+var calendarTools = []any{
+	map[string]any{
+		"name":        "calendar_list_calendars",
+		"description": "List the user's Google calendars (id, name, whether it's primary/selected). Calendar ids from here can be passed as calendarId to the other calendar_* tools.",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+	},
+	map[string]any{
+		"name":        "calendar_list_events",
+		"description": "List events on a calendar within a time range, soonest first. timeMin/timeMax are RFC3339; both default to now onward if omitted.",
+		"inputSchema": objSchema(map[string]any{
+			"calendarId": strProp("calendar id from calendar_list_calendars (default: primary)"),
+			"timeMin":    strProp("RFC3339 lower bound, e.g. 2026-08-17T00:00:00Z (default: now)"),
+			"timeMax":    strProp("RFC3339 upper bound (default: unbounded)"),
+		}, nil),
+	},
+	map[string]any{
+		"name":        "calendar_get_event",
+		"description": "Get full details (attendees, description, location, link) of a single event by id.",
+		"inputSchema": objSchema(map[string]any{
+			"calendarId": strProp("calendar id (default: primary)"),
+			"eventId":    strProp("event id, from calendar_list_events/calendar_search_events"),
+		}, []string{"eventId"}),
+	},
+	map[string]any{
+		"name":        "calendar_search_events",
+		"description": "Full-text search events on a calendar (matches summary, description, location, attendees).",
+		"inputSchema": objSchema(map[string]any{
+			"calendarId": strProp("calendar id (default: primary)"),
+			"query":      strProp("free-text search"),
+			"timeMin":    strProp("RFC3339 lower bound (default: unbounded)"),
+			"timeMax":    strProp("RFC3339 upper bound (default: unbounded)"),
+		}, []string{"query"}),
+	},
+	map[string]any{
+		"name":        "calendar_freebusy",
+		"description": "Check busy time ranges across one or more calendars in a window — use to find free time before proposing a meeting.",
+		"inputSchema": objSchema(map[string]any{
+			"calendarIds": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "calendar ids to check (default: [\"primary\"])"},
+			"timeMin":     strProp("RFC3339 lower bound"),
+			"timeMax":     strProp("RFC3339 upper bound"),
+		}, []string{"timeMin", "timeMax"}),
+	},
+	// Read-only by design. Event create/update/delete/respond tools were removed:
+	// this endpoint is reachable at /mcp/<token> with a single token that doesn't
+	// distinguish read from write, and loopback callers skip the bearer entirely,
+	// so a write tool here is an unattended agent writing to the real calendar.
+	// CLAUDE.md: Claude may *propose* events; creating one needs a UI confirm.
+	// Don't re-add these without a pending-approval queue in the UI.
+}
+
+// toolsList returns the tools this handler advertises: baseTools always, plus
+// calendarTools when a Calendar implementation is wired in.
+func (h *Handler) toolsList() []any {
+	if h.cal == nil {
+		return baseTools
+	}
+	all := make([]any, 0, len(baseTools)+len(calendarTools))
+	all = append(all, baseTools...)
+	all = append(all, calendarTools...)
+	return all
+}
+
+// strProp/objSchema are tiny JSON-Schema builders to keep the tool defs above
+// readable instead of nested map[string]any literals everywhere.
+func strProp(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+
+func objSchema(props map[string]any, required []string) map[string]any {
+	s := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
 func (h *Handler) toolsCall(ctx context.Context, params json.RawMessage, ip string) any {
 	var p struct {
 		Name      string `json:"name"`
 		Arguments struct {
-			Source  string `json:"source"`
-			Channel string `json:"channel"`
-			Message string `json:"message"`
+			Source      string   `json:"source"`
+			Channel     string   `json:"channel"`
+			Message     string   `json:"message"`
+			CalendarID  string   `json:"calendarId"`
+			CalendarIDs []string `json:"calendarIds"`
+			EventID     string   `json:"eventId"`
+			Summary     string   `json:"summary"`
+			Description string   `json:"description"`
+			Start       string   `json:"start"`
+			End         string   `json:"end"`
+			Query       string   `json:"query"`
+			TimeMin     string   `json:"timeMin"`
+			TimeMax     string   `json:"timeMax"`
+			Status      string   `json:"status"`
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return errResult("bad arguments: " + err.Error())
+	}
+
+	if strings.HasPrefix(p.Name, "calendar_") {
+		if h.cal == nil {
+			return errResult("calendar not configured")
+		}
+		h.logAccess(ctx, ip, p.Name)
+		a := p.Arguments
+		switch p.Name {
+		case "calendar_list_calendars":
+			return jsonResult(h.cal.ListCalendars(ctx))
+		case "calendar_list_events":
+			timeMin := a.TimeMin
+			if timeMin == "" {
+				timeMin = time.Now().Format(time.RFC3339)
+			}
+			return jsonResult(h.cal.ListEvents(ctx, a.CalendarID, timeMin, a.TimeMax, ""))
+		case "calendar_get_event":
+			return jsonResult(h.cal.GetEvent(ctx, a.CalendarID, a.EventID))
+		case "calendar_search_events":
+			return jsonResult(h.cal.ListEvents(ctx, a.CalendarID, a.TimeMin, a.TimeMax, a.Query))
+		case "calendar_freebusy":
+			return jsonResult(h.cal.FreeBusy(ctx, a.CalendarIDs, a.TimeMin, a.TimeMax))
+		}
 	}
 
 	switch p.Name {
@@ -320,6 +455,20 @@ func (h *Handler) logAccess(ctx context.Context, ip, detail string) {
 
 func textResult(s string) any {
 	return map[string]any{"content": []any{map[string]any{"type": "text", "text": s}}}
+}
+
+// jsonResult encodes a (data, err) pair from a Calendar call as an MCP tool
+// result: the error text on failure, else the data JSON-marshaled and pretty
+// printed (matches the `query` tool's existing convention below).
+func jsonResult(data any, err error) any {
+	if err != nil {
+		return errResult(err.Error())
+	}
+	b, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return errResult("encoding result: " + err.Error())
+	}
+	return textResult(string(b))
 }
 
 func errResult(s string) any {

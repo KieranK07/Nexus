@@ -25,7 +25,7 @@ func (detailModule) MCPData(context.Context) (any, error) {
 }
 
 func newTestHandler(reg *integrations.Registry) *Handler {
-	return New("https://dash.example.com", "secret", reg, nil)
+	return New("https://dash.example.com", "secret", reg, nil, nil)
 }
 
 func TestPKCE(t *testing.T) {
@@ -56,7 +56,7 @@ func TestTokenRoundTrip(t *testing.T) {
 		t.Fatal("tampered token accepted")
 	}
 	// A token signed with a different secret must not verify.
-	other := New("https://dash.example.com", "different", integrations.NewRegistry(), nil)
+	other := New("https://dash.example.com", "different", integrations.NewRegistry(), nil, nil)
 	if h.verifyToken(other.signToken("access", accessTTL), "access") {
 		t.Fatal("token from a different signing key accepted")
 	}

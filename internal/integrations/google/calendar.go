@@ -23,6 +23,11 @@ const (
 	calendarReqMax  = 16 * 1024
 )
 
+// errInvalidInput marks a validation failure (bad/missing args) as opposed to an
+// upstream Google API failure, so callers (HTTP handlers, MCP tool calls) can
+// tell "you gave me something wrong" apart from "Google/network failed".
+var errInvalidInput = errors.New("invalid calendar input")
+
 // eventsURL builds the events collection URL for a given calendar id.
 func eventsURL(calID string) string {
 	if calID == "" {
@@ -37,12 +42,16 @@ func calendarErr(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "Google not connected"})
 		return
 	}
+	if errors.Is(err, errInvalidInput) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
 	writeJSON(w, http.StatusBadGateway, map[string]any{"error": "calendar request failed"})
 }
 
 // calendarModule is the Calendar integrations.Module: a today+this-week glance
-// card plus a create-event route. Events are only ever created through an
-// explicit confirm action in the UI — never silently.
+// card plus the calendar picker/events/create routes. Events are only ever
+// created through an explicit confirm action in the UI — never silently.
 type calendarModule struct{ svc *Service }
 
 func (m *calendarModule) Name() string { return "calendar" }
@@ -165,24 +174,37 @@ func dayLabel(t, now time.Time) string {
 	return t.Format("Mon Jan 2")
 }
 
-// --- full calendar view (calendar.readonly + calendar.events) ---
+// --- full calendar view + actions (calendar.readonly + calendar.events) -----
+// Every method below is called from two places: the dashboard's HTTP handlers
+// (session+CSRF gated) and the Nexus MCP server (internal/mcp, see
+// calendar_mcp.go) — one implementation, two callers, so they can never drift.
+
+type calendarInfo struct {
+	ID              string `json:"id"`
+	Summary         string `json:"summary"`
+	BackgroundColor string `json:"backgroundColor,omitempty"`
+	Primary         bool   `json:"primary,omitempty"`
+	Selected        bool   `json:"selected,omitempty"`
+}
+
+func (s *Service) listCalendars(ctx context.Context) ([]calendarInfo, error) {
+	var resp struct {
+		Items []calendarInfo `json:"items"`
+	}
+	if err := s.apiGet(ctx, calendarAPIBase+"/users/me/calendarList", &resp); err != nil {
+		return nil, err
+	}
+	return resp.Items, nil
+}
 
 // handleListCalendars returns the user's calendars for the picker.
 func (m *calendarModule) handleListCalendars(w http.ResponseWriter, r *http.Request) {
-	var resp struct {
-		Items []struct {
-			ID              string `json:"id"`
-			Summary         string `json:"summary"`
-			BackgroundColor string `json:"backgroundColor"`
-			Primary         bool   `json:"primary"`
-			Selected        bool   `json:"selected"`
-		} `json:"items"`
-	}
-	if err := m.svc.apiGet(r.Context(), calendarAPIBase+"/users/me/calendarList", &resp); err != nil {
+	cals, err := m.svc.listCalendars(r.Context())
+	if err != nil {
 		calendarErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"calendars": resp.Items})
+	writeJSON(w, http.StatusOK, map[string]any{"calendars": cals})
 }
 
 type calTime struct {
@@ -190,60 +212,176 @@ type calTime struct {
 	Date     string `json:"date"`
 }
 
-type calEventFull struct {
-	ID         string `json:"id"`
-	Summary    string `json:"summary"`
-	Start      string `json:"start"` // RFC3339, or YYYY-MM-DD for all-day
-	End        string `json:"end"`
-	AllDay     bool   `json:"allDay"`
-	CalendarID string `json:"calendarId"`
+type calAttendee struct {
+	Email          string `json:"email"`
+	Self           bool   `json:"self,omitempty"`
+	ResponseStatus string `json:"responseStatus,omitempty"`
 }
 
-// handleListEvents lists events on one calendar between timeMin and timeMax
-// (RFC3339). Recurring events are expanded (singleEvents) and ordered by start.
-func (m *calendarModule) handleListEvents(w http.ResponseWriter, r *http.Request) {
-	calID := r.URL.Query().Get("calendarId")
+// rawEvent mirrors the subset of Google's event resource we read/write.
+type rawEvent struct {
+	ID          string        `json:"id"`
+	Summary     string        `json:"summary"`
+	Description string        `json:"description"`
+	Location    string        `json:"location"`
+	Start       calTime       `json:"start"`
+	End         calTime       `json:"end"`
+	Attendees   []calAttendee `json:"attendees"`
+	HTMLLink    string        `json:"htmlLink"`
+}
+
+func (it rawEvent) toFull(calID string) calEventFull {
+	ev := calEventFull{
+		ID: it.ID, Summary: it.Summary, Description: it.Description,
+		Location: it.Location, CalendarID: calID, Attendees: it.Attendees, HTMLLink: it.HTMLLink,
+	}
+	if ev.Summary == "" {
+		ev.Summary = "(no title)"
+	}
+	if it.Start.Date != "" {
+		ev.Start, ev.End, ev.AllDay = it.Start.Date, it.End.Date, true
+	} else {
+		ev.Start, ev.End = it.Start.DateTime, it.End.DateTime
+	}
+	return ev
+}
+
+type calEventFull struct {
+	ID          string        `json:"id"`
+	Summary     string        `json:"summary"`
+	Description string        `json:"description,omitempty"`
+	Location    string        `json:"location,omitempty"`
+	Start       string        `json:"start"` // RFC3339, or YYYY-MM-DD for all-day
+	End         string        `json:"end"`
+	AllDay      bool          `json:"allDay"`
+	CalendarID  string        `json:"calendarId"`
+	Attendees   []calAttendee `json:"attendees,omitempty"`
+	HTMLLink    string        `json:"htmlLink,omitempty"`
+}
+
+// listEvents lists events on one calendar between timeMin and timeMax (RFC3339,
+// either may be empty for an open bound). query, when non-empty, does a free-text
+// search (Google's `q` param matches summary/description/location/attendees) —
+// the same call backs both "list" and "search" at the MCP layer. Recurring
+// events are expanded (singleEvents) and ordered by start.
+func (s *Service) listEvents(ctx context.Context, calID, timeMin, timeMax, query string) ([]calEventFull, error) {
 	q := url.Values{}
 	q.Set("singleEvents", "true")
 	q.Set("orderBy", "startTime")
 	q.Set("maxResults", fmt.Sprintf("%d", calendarRangeN))
-	if v := r.URL.Query().Get("timeMin"); v != "" {
-		q.Set("timeMin", v)
+	if timeMin != "" {
+		q.Set("timeMin", timeMin)
 	}
-	if v := r.URL.Query().Get("timeMax"); v != "" {
-		q.Set("timeMax", v)
+	if timeMax != "" {
+		q.Set("timeMax", timeMax)
+	}
+	if query != "" {
+		q.Set("q", query)
 	}
 
 	var resp struct {
-		Items []struct {
-			ID      string  `json:"id"`
-			Summary string  `json:"summary"`
-			Start   calTime `json:"start"`
-			End     calTime `json:"end"`
-		} `json:"items"`
+		Items []rawEvent `json:"items"`
 	}
-	if err := m.svc.apiGet(r.Context(), eventsURL(calID)+"?"+q.Encode(), &resp); err != nil {
-		calendarErr(w, err)
-		return
+	if err := s.apiGet(ctx, eventsURL(calID)+"?"+q.Encode(), &resp); err != nil {
+		return nil, err
 	}
 
 	events := make([]calEventFull, 0, len(resp.Items))
 	for _, it := range resp.Items {
-		ev := calEventFull{ID: it.ID, Summary: it.Summary, CalendarID: calID}
-		if ev.Summary == "" {
-			ev.Summary = "(no title)"
-		}
-		if it.Start.Date != "" {
-			ev.Start, ev.End, ev.AllDay = it.Start.Date, it.End.Date, true
-		} else {
-			ev.Start, ev.End = it.Start.DateTime, it.End.DateTime
-		}
-		events = append(events, ev)
+		events = append(events, it.toFull(calID))
+	}
+	return events, nil
+}
+
+// handleListEvents lists events on one calendar between timeMin and timeMax.
+func (m *calendarModule) handleListEvents(w http.ResponseWriter, r *http.Request) {
+	calID := r.URL.Query().Get("calendarId")
+	events, err := m.svc.listEvents(r.Context(), calID, r.URL.Query().Get("timeMin"), r.URL.Query().Get("timeMax"), "")
+	if err != nil {
+		calendarErr(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
 
+// getEvent fetches a single event by id.
+func (s *Service) getEvent(ctx context.Context, calID, eventID string) (calEventFull, error) {
+	if eventID == "" {
+		return calEventFull{}, fmt.Errorf("%w: eventId is required", errInvalidInput)
+	}
+	var raw rawEvent
+	if err := s.apiGet(ctx, eventsURL(calID)+"/"+url.PathEscape(eventID), &raw); err != nil {
+		return calEventFull{}, err
+	}
+	return raw.toFull(calID), nil
+}
+
+type freeBusyRange struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+// freeBusy reports busy time ranges across one or more calendars. calIDs
+// defaults to ["primary"] when empty.
+func (s *Service) freeBusy(ctx context.Context, calIDs []string, timeMin, timeMax string) (map[string][]freeBusyRange, error) {
+	if timeMin == "" || timeMax == "" {
+		return nil, fmt.Errorf("%w: timeMin and timeMax are required", errInvalidInput)
+	}
+	if len(calIDs) == 0 {
+		calIDs = []string{"primary"}
+	}
+	items := make([]map[string]string, 0, len(calIDs))
+	for _, id := range calIDs {
+		items = append(items, map[string]string{"id": id})
+	}
+	body := map[string]any{"timeMin": timeMin, "timeMax": timeMax, "items": items}
+
+	var resp struct {
+		Calendars map[string]struct {
+			Busy []freeBusyRange `json:"busy"`
+		} `json:"calendars"`
+	}
+	if err := s.apiPostJSON(ctx, calendarAPIBase+"/freeBusy", body, &resp); err != nil {
+		return nil, err
+	}
+	out := make(map[string][]freeBusyRange, len(resp.Calendars))
+	for id, c := range resp.Calendars {
+		out[id] = c.Busy
+	}
+	return out, nil
+}
+
 // --- event creation (calendar.events) — explicit confirm in the UI ---
+
+// createEvent creates a timed event. end defaults to one hour after start when
+// empty/unparseable.
+func (s *Service) createEvent(ctx context.Context, calID, summary, description, startStr, endStr string) (calEventFull, error) {
+	if strings.TrimSpace(summary) == "" {
+		return calEventFull{}, fmt.Errorf("%w: summary is required", errInvalidInput)
+	}
+	start, err := time.Parse(time.RFC3339, startStr)
+	if err != nil {
+		return calEventFull{}, fmt.Errorf("%w: start must be RFC3339 (e.g. 2026-06-15T14:00:00Z)", errInvalidInput)
+	}
+	end, err := time.Parse(time.RFC3339, endStr)
+	if err != nil {
+		end = start.Add(time.Hour)
+	}
+
+	payload := map[string]any{
+		"summary":     summary,
+		"description": description,
+		"start":       map[string]string{"dateTime": start.Format(time.RFC3339)},
+		"end":         map[string]string{"dateTime": end.Format(time.RFC3339)},
+	}
+
+	var created rawEvent
+	if err := s.apiPostJSON(ctx, eventsURL(calID), payload, &created); err != nil {
+		return calEventFull{}, err
+	}
+	s.audit.LogEvent(ctx, audit.EventStateChange, "calendar event created")
+	return created.toFull(calID), nil
+}
 
 func (m *calendarModule) handleCreateEvent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -257,40 +395,101 @@ func (m *calendarModule) handleCreateEvent(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request body"})
 		return
 	}
-	if strings.TrimSpace(body.Summary) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "summary is required"})
+	ev, err := m.svc.createEvent(r.Context(), body.CalendarID, body.Summary, body.Description, body.Start, body.End)
+	if err != nil {
+		calendarErr(w, err)
 		return
 	}
-	start, err := time.Parse(time.RFC3339, body.Start)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "start must be RFC3339 (e.g. 2026-06-15T14:00:00Z)"})
-		return
-	}
-	end, err := time.Parse(time.RFC3339, body.End)
-	if err != nil {
-		// Default to a one-hour event when no end is supplied.
-		end = start.Add(time.Hour)
-	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": ev.ID})
+}
 
-	payload := map[string]any{
-		"summary":     body.Summary,
-		"description": body.Description,
-		"start":       map[string]string{"dateTime": start.Format(time.RFC3339)},
-		"end":         map[string]string{"dateTime": end.Format(time.RFC3339)},
-	}
+// --- event update / delete / RSVP (calendar.events) -------------------------
 
-	var created struct {
-		ID string `json:"id"`
+// updateEvent patches only the supplied (non-empty) fields of an existing event.
+func (s *Service) updateEvent(ctx context.Context, calID, eventID, summary, description, startStr, endStr string) (calEventFull, error) {
+	if eventID == "" {
+		return calEventFull{}, fmt.Errorf("%w: eventId is required", errInvalidInput)
 	}
-	if err := m.svc.apiPostJSON(r.Context(), eventsURL(body.CalendarID), payload, &created); err != nil {
-		if errors.Is(err, errNotConnected) || errors.Is(err, errReconnect) {
-			writeJSON(w, http.StatusConflict, map[string]any{"error": "Google not connected"})
-			return
+	patch := map[string]any{}
+	if summary != "" {
+		patch["summary"] = summary
+	}
+	if description != "" {
+		patch["description"] = description
+	}
+	if startStr != "" {
+		start, err := time.Parse(time.RFC3339, startStr)
+		if err != nil {
+			return calEventFull{}, fmt.Errorf("%w: start must be RFC3339", errInvalidInput)
 		}
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "could not create event"})
-		return
+		patch["start"] = map[string]string{"dateTime": start.Format(time.RFC3339)}
+	}
+	if endStr != "" {
+		end, err := time.Parse(time.RFC3339, endStr)
+		if err != nil {
+			return calEventFull{}, fmt.Errorf("%w: end must be RFC3339", errInvalidInput)
+		}
+		patch["end"] = map[string]string{"dateTime": end.Format(time.RFC3339)}
+	}
+	if len(patch) == 0 {
+		return calEventFull{}, fmt.Errorf("%w: at least one field to update is required", errInvalidInput)
 	}
 
-	m.svc.audit.LogEvent(r.Context(), audit.EventStateChange, "calendar event created")
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": created.ID})
+	var updated rawEvent
+	if err := s.apiPatch(ctx, eventsURL(calID)+"/"+url.PathEscape(eventID), patch, &updated); err != nil {
+		return calEventFull{}, err
+	}
+	s.audit.LogEvent(ctx, audit.EventStateChange, "calendar event updated")
+	return updated.toFull(calID), nil
+}
+
+// deleteEvent deletes an event outright — irreversible, so callers (MCP tool
+// description, UI confirm) are responsible for making that clear upfront.
+func (s *Service) deleteEvent(ctx context.Context, calID, eventID string) error {
+	if eventID == "" {
+		return fmt.Errorf("%w: eventId is required", errInvalidInput)
+	}
+	if err := s.apiDelete(ctx, eventsURL(calID)+"/"+url.PathEscape(eventID)); err != nil {
+		return err
+	}
+	s.audit.LogEvent(ctx, audit.EventStateChange, "calendar event deleted")
+	return nil
+}
+
+// respondEvent RSVPs to an event the caller is invited to, by finding their own
+// attendee entry (Self==true) and patching its responseStatus. Google requires
+// the full attendees list on a PATCH that touches attendees, so this fetches the
+// event first rather than guessing at a partial update.
+func (s *Service) respondEvent(ctx context.Context, calID, eventID, status string) (calEventFull, error) {
+	if eventID == "" {
+		return calEventFull{}, fmt.Errorf("%w: eventId is required", errInvalidInput)
+	}
+	switch status {
+	case "accepted", "declined", "tentative":
+	default:
+		return calEventFull{}, fmt.Errorf("%w: status must be accepted, declined, or tentative", errInvalidInput)
+	}
+
+	var raw rawEvent
+	if err := s.apiGet(ctx, eventsURL(calID)+"/"+url.PathEscape(eventID), &raw); err != nil {
+		return calEventFull{}, err
+	}
+	found := false
+	for i := range raw.Attendees {
+		if raw.Attendees[i].Self {
+			raw.Attendees[i].ResponseStatus = status
+			found = true
+			break
+		}
+	}
+	if !found {
+		return calEventFull{}, fmt.Errorf("%w: you are not an attendee on this event", errInvalidInput)
+	}
+
+	var updated rawEvent
+	if err := s.apiPatch(ctx, eventsURL(calID)+"/"+url.PathEscape(eventID), map[string]any{"attendees": raw.Attendees}, &updated); err != nil {
+		return calEventFull{}, err
+	}
+	s.audit.LogEvent(ctx, audit.EventStateChange, "calendar event response: "+status)
+	return updated.toFull(calID), nil
 }
