@@ -1,6 +1,5 @@
 /* ============================================================================
-   LOGIN — the WebAuthn gate. A single elevated glass card, centered, with a
-   faint accent halo so it reads as the one lit object on a near-black page.
+   LOGIN — the WebAuthn gate. One flat framed panel, centered on the page.
    Button/input rules here are scoped to .auth-card so they never leak into the
    dashboard shell.
    ============================================================================ */
@@ -15,23 +14,9 @@
   position: relative;
   width: 100%;
   max-width: 400px;
-  background: linear-gradient(180deg, var(--surface), var(--bg-elev));
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
   padding: var(--space-6);
-  box-shadow: var(--elev-3);
-  animation: fx-rise var(--dur-3) var(--ease) both;
-}
-/* a soft accent rail along the very top edge of the card */
-.auth-card::before {
-  content: "";
-  position: absolute;
-  top: -1px;
-  left: 16%;
-  right: 16%;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  opacity: 0.7;
 }
 
 .auth-title {

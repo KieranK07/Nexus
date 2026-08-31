@@ -1,6 +1,6 @@
 /* ============================================================================
    SELECT — the custom <Select> dropdown used app-wide in place of native
-   <select>. A glass popover with accent selection, smooth open, full a11y.
+   <select>. A flat framed popover with accent selection, full a11y.
    ============================================================================ */
 
 .sel {
@@ -49,10 +49,9 @@
 .sel-arrow {
   color: var(--muted);
   font-size: 9px;
-  transition: transform var(--dur-2) var(--ease), color var(--dur-2) var(--ease);
+  transition: color var(--dur-2) var(--ease);
 }
 .sel-trigger.open .sel-arrow {
-  transform: rotate(180deg);
   color: var(--accent);
 }
 
@@ -65,28 +64,14 @@
   max-height: 264px;
   overflow-y: auto;
   padding: 5px;
-  background: var(--surface-glass);
-  backdrop-filter: blur(18px) saturate(140%);
+  background: var(--bg);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  box-shadow: var(--elev-3);
-  transform-origin: top;
-  animation: sel-in var(--dur-2) var(--ease-out);
+  box-shadow: var(--shadow-overlay);
 }
 .sel-pop.right {
   left: auto;
   right: 0;
   min-width: 168px;
-}
-@keyframes sel-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 .sel-opt {
@@ -125,13 +110,4 @@
   color: var(--accent);
   font-size: 11px;
   flex: 0 0 auto;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sel-pop {
-    animation: none;
-  }
-  .sel-arrow {
-    transition: none;
-  }
 }

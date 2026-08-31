@@ -15,12 +15,16 @@ body,
   min-height: 100dvh;
 }
 
+html {
+  background: var(--bg);
+}
+
 body {
   background: var(--bg);
   color: var(--fg);
-  font-family: var(--sans);
+  font-family: var(--mono);
   font-size: var(--fs-base);
-  line-height: 1.5;
+  line-height: var(--lh);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -34,9 +38,10 @@ a {
   text-decoration: none;
 }
 
+/* selection is inverse video — the terminal treatment */
 ::selection {
-  background: var(--accent-bg);
-  color: var(--accent-strong);
+  background: var(--accent);
+  color: var(--inverse-fg);
 }
 
 button {
@@ -105,4 +110,38 @@ button {
 }
 .neg {
   color: var(--negative);
+}
+
+/* --- thin squared scrollbars app-wide (moved from the deleted fx.css) ------ */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--rule-strong);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-dim);
+  background-clip: padding-box;
+}
+
+/* ponytail: one blanket kill instead of per-file reduced-motion blocks.
+   The only motion left app-wide is colour transitions + the console caret,
+   and both die here. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
