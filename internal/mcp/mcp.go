@@ -218,7 +218,10 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request) {
 	writeRPC(w, r, resp)
 }
 
-func (h *Handler) initialize(params json.RawMessage) any {
+func (h *Handler) initialize(params json.RawMessage) any { return initResult(params, "nexus") }
+
+// initResult is the initialize reply for a tools-only server named name.
+func initResult(params json.RawMessage, name string) any {
 	// Echo the client's protocol version when it offers one.
 	ver := "2024-11-05"
 	var p struct {
@@ -230,8 +233,78 @@ func (h *Handler) initialize(params json.RawMessage) any {
 	return map[string]any{
 		"protocolVersion": ver,
 		"capabilities":    map[string]any{"tools": map[string]any{}},
-		"serverInfo":      map[string]any{"name": "nexus", "version": "1"},
+		"serverInfo":      map[string]any{"name": name, "version": "1"},
 	}
+}
+
+// Tool is one tool for ServeTools. Call's result is returned as text when it is
+// a string and pretty JSON otherwise; an error becomes an isError tool result
+// the model can read and recover from.
+type Tool struct {
+	Name        string
+	Description string
+	Schema      map[string]any
+	Call        func(ctx context.Context, args json.RawMessage) (any, error)
+}
+
+// ServeTools answers one MCP JSON-RPC request (streamable HTTP, stateless) over
+// a fixed tool set. It does no auth: the caller gates the route first. Used by
+// the advisor's loopback endpoint, which has its own tools and its own gate.
+func ServeTools(w http.ResponseWriter, r *http.Request, name string, tools []Tool) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req rpcReq
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeRPC(w, r, rpcResp{JSONRPC: "2.0", Error: &rpcErr{-32700, "parse error"}})
+		return
+	}
+	if len(req.ID) == 0 {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	resp := rpcResp{JSONRPC: "2.0", ID: req.ID}
+	switch req.Method {
+	case "initialize":
+		resp.Result = initResult(req.Params, name)
+	case "ping":
+		resp.Result = map[string]any{}
+	case "tools/list":
+		list := make([]any, 0, len(tools))
+		for _, t := range tools {
+			list = append(list, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema})
+		}
+		resp.Result = map[string]any{"tools": list}
+	case "tools/call":
+		var p struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			resp.Result = errResult("bad arguments: " + err.Error())
+			break
+		}
+		resp.Result = errResult("unknown tool: " + p.Name)
+		for _, t := range tools {
+			if t.Name != p.Name {
+				continue
+			}
+			if len(p.Arguments) == 0 {
+				p.Arguments = json.RawMessage("{}")
+			}
+			out, err := t.Call(r.Context(), p.Arguments)
+			if s, ok := out.(string); ok && err == nil {
+				resp.Result = textResult(s)
+			} else {
+				resp.Result = jsonResult(out, err)
+			}
+		}
+	default:
+		resp.Error = &rpcErr{-32601, "method not found: " + req.Method}
+	}
+	writeRPC(w, r, resp)
 }
 
 // baseTools are always advertised: list_sources/query are generic over the

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export const NAV = ["CONSOLE", "NET WORTH", "EMAIL", "CALENDAR", "CONTROL", "HOME", "MEMORY", "SETTINGS"] as const;
+export const NAV = ["CONSOLE", "NET WORTH", "ADVISOR", "EMAIL", "CALENDAR", "CONTROL", "HOME", "MEMORY", "SETTINGS"] as const;
 // LANDING is the post-login front door, reached by clicking the brand — it's not
 // a nav item, so it's a View but not in NAV.
 export type View = (typeof NAV)[number] | "LANDING";

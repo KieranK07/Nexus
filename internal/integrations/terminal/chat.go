@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 
 	"nexus/internal/audit"
+	"nexus/internal/claudecli"
 )
 
 // handleChat is the structured "agent" transport behind the chat UI. Unlike the
@@ -24,7 +25,7 @@ import (
 // verbatim with a trailing newline. claude's newline-delimited JSON events stream
 // back to the browser unchanged, where the frontend renders them as a real UI.
 //
-// This is the same subscription auth as the PTY path (ANTHROPIC_API_KEY stripped;
+// This is the same subscription auth as the PTY path (API credentials stripped by claudecli.Env;
 // stream-json bills against the Pro/Max 5-hour pool, verified). It launches with
 // bypassed permissions — consistent with the full-access PTY terminal — since a
 // headless agent has no interactive prompt to approve tool use.
@@ -84,7 +85,7 @@ func runChat(ctx context.Context, conn *websocket.Conn, claudeBin, dir string, c
 	}
 	cmd := exec.CommandContext(ctx, claudeBin, args...)
 	cmd.Dir = dir
-	cmd.Env = sanitizedEnv()
+	cmd.Env = claudecli.Env()
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

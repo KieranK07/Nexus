@@ -15,6 +15,7 @@ import "./styles/ai-console.css";
 import "./styles/mail-cal.css";
 import "./styles/console.css";
 import "./styles/memgraph.css";
+import "./styles/advisor.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

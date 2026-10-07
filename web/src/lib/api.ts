@@ -471,3 +471,193 @@ async function ctrlWrite(csrf: string, path: string, method: string, body?: unkn
   if (!res.ok) throw new Error(data.error || "Request failed");
   return data;
 }
+
+// --- Advisor (Claude subscription via the CLI) ---
+
+export type UsageWindow = { utilization: number; resetsAt: number };
+export interface AdvisorUsage {
+  status: string; // allowed | allowed_warning | rejected
+  type: string;
+  resetsAt: number;
+  windows: Record<string, UsageWindow> | null;
+  updatedAt: string;
+}
+export interface AdvisorSettings {
+  sonnetFallback: boolean;
+  webSearch: boolean;
+}
+export interface AdvisorStatus {
+  available: boolean;
+  detail: string;
+  billing: { checked: boolean; ok: boolean; apiKeySource: string; version: string; detail: string; checkedAt: string };
+  usage: AdvisorUsage | null;
+  opusLimitedUntil: number;
+  settings: AdvisorSettings;
+  promptPath: string;
+  model: string;
+  fallbackModel: string;
+}
+export interface Fact {
+  id: number;
+  category: string;
+  content: string;
+  sourceConversationId: number | null;
+  createdAt: string;
+  updatedAt: string;
+  supersededBy: number | null;
+  forgottenAt: string | null;
+  active: boolean;
+}
+// One persisted/streamed turn event: a tool call, a fact chip, the Opus limit
+// notice, or the snapshot get_snapshot returned (for the context drawer).
+export type AdvisorEvent =
+  | { type: "tool"; name: string }
+  | { type: "fact"; op: "remembered" | "updated" | "forgotten"; fact: Fact; previous?: Fact }
+  | { type: "limit"; model: string; resetsAt: number; fallback: boolean }
+  | { type: "snapshot"; data?: Record<string, unknown> };
+export interface AdvisorMessage {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  context?: string;
+  events: AdvisorEvent[];
+  model?: string;
+  createdAt: string;
+}
+export interface Conversation {
+  id: number;
+  title: string;
+  kind: "chat" | "checkin";
+  createdAt: string;
+  updatedAt: string;
+}
+// What /chat streams (SSE): the persisted events above plus stream control.
+export type ChatStreamEvent =
+  | AdvisorEvent
+  | { type: "meta"; conversationId: number }
+  | { type: "delta"; text: string }
+  | { type: "usage"; usage: AdvisorUsage | null }
+  | { type: "done"; messageId: number; model: string }
+  | { type: "error"; error: string };
+
+export const getAdvisorStatus = () => apiGet<AdvisorStatus>("/api/advisor/status");
+export const runAdvisorSelfTest = (csrf: string) => ctrlWrite(csrf, "/api/advisor/selftest", "POST");
+export const saveAdvisorSettings = (csrf: string, s: AdvisorSettings) =>
+  ctrlWrite(csrf, "/api/advisor/settings", "POST", s);
+export const listConversations = () =>
+  apiGet<{ conversations: Conversation[] }>("/api/advisor/conversations");
+export const getConversation = (id: number) =>
+  apiGet<{ conversation: Conversation; messages: AdvisorMessage[] }>(`/api/advisor/conversations/${id}`);
+export const deleteConversation = (csrf: string, id: number) =>
+  ctrlWrite(csrf, `/api/advisor/conversations/${id}`, "DELETE");
+export const listFacts = (all: boolean) =>
+  apiGet<{ facts: Fact[]; categories: string[] }>(`/api/advisor/facts${all ? "?all=1" : ""}`);
+export const addFact = (csrf: string, category: string, content: string) =>
+  ctrlWrite(csrf, "/api/advisor/facts", "POST", { category, content });
+export const editFact = (csrf: string, id: number, category: string, content: string) =>
+  ctrlWrite(csrf, `/api/advisor/facts/${id}`, "POST", { category, content });
+export const deleteFact = (csrf: string, id: number) => ctrlWrite(csrf, `/api/advisor/facts/${id}`, "DELETE");
+export const undoFact = (csrf: string, id: number, op: string) =>
+  ctrlWrite(csrf, `/api/advisor/facts/${id}/undo`, "POST", { op });
+
+// advisorChat posts a message and feeds each SSE event to onEvent until the
+// turn ends. EventSource can't POST, so this reads the fetch body stream.
+export async function advisorChat(
+  csrf: string,
+  body: { conversationId?: number; text?: string; checkin?: boolean },
+  onEvent: (e: ChatStreamEvent) => void,
+): Promise<void> {
+  const res = await fetch("/api/advisor/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(data.error || `chat failed: ${res.status}`), { status: res.status });
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buf += value;
+    let i: number;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      for (const line of chunk.split("\n")) {
+        if (line.startsWith("data: ")) onEvent(JSON.parse(line.slice(6)));
+      }
+    }
+  }
+}
+
+// --- Advisor planning inputs ---
+
+export interface PlanAccount {
+  ref: string;
+  institution?: string;
+  name: string;
+  type: string;
+  taxTreatment: string;
+  balance: string;
+  label: { ref: string; purpose: string; earmarked: boolean; accountType: string; taxTreatment: string };
+}
+export interface Income {
+  id: number;
+  source: string;
+  amountCents: number;
+  frequency: string;
+  startDate: string;
+  endDate: string;
+  notes: string;
+}
+export interface Goal {
+  id: number;
+  name: string;
+  targetCents: number;
+  targetDate: string;
+  accountRef: string;
+  priority: number;
+  currentCents: number | null;
+  notes: string;
+}
+export interface GoalStatus {
+  id: number;
+  current: string;
+  progressPct: number;
+  neededPerMonth?: string;
+  onTrack: boolean;
+}
+export interface Target {
+  id: number;
+  accountRef: string;
+  key: string;
+  targetBp: number;
+}
+export interface Drift {
+  scope: string;
+  accountRef: string;
+  key: string;
+  currentPct: number;
+  targetPct: number;
+  driftPts: number;
+  dollarsToTarget: string;
+}
+export interface Plan {
+  accounts: PlanAccount[];
+  income: Income[];
+  incomeSummary: { monthlyTotal: string; annualTotal: string };
+  goals: Goal[];
+  goalStatus: GoalStatus[];
+  targets: Target[];
+  drift: Drift[];
+  assetClasses: string[];
+}
+
+export const getPlan = () => apiGet<Plan>("/api/advisor/plan");
+export const savePlanRow = (csrf: string, kind: "accounts" | "income" | "goals" | "targets", row: object) =>
+  ctrlWrite(csrf, `/api/advisor/plan/${kind}`, "POST", row);
+export const deletePlanRow = (csrf: string, kind: "income" | "goals" | "targets", id: number) =>
+  ctrlWrite(csrf, `/api/advisor/plan/${kind}/${id}`, "DELETE");

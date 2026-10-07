@@ -71,6 +71,9 @@ func (m *Module) handleChatList(w http.ResponseWriter, r *http.Request) {
 			if cwd == "" {
 				continue // not a real conversation (no cwd record)
 			}
+			if filepath.Base(cwd) == "advisor-sandbox" {
+				continue // the ADVISOR tab's headless sessions; they live in its own history
+			}
 			if title == "" {
 				title = "(untitled)"
 			}

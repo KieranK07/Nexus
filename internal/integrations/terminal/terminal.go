@@ -33,6 +33,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"nexus/internal/audit"
+	"nexus/internal/claudecli"
 )
 
 // Deps are the terminal module's dependencies.
@@ -250,7 +251,7 @@ func (m *Module) runPTY(ctx context.Context, conn *websocket.Conn, bin, dir, sig
 
 	cmd := ptmx.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
-	env := sanitizedEnv()
+	env := claudecli.Env() // no API credential: keeps billing on the subscription
 	if sig != "" {
 		env = append(env, "NEXUS_SIG="+sig, "NEXUS_ORIGIN="+m.selfURL)
 	}
@@ -298,23 +299,6 @@ func (m *Module) runPTY(ctx context.Context, conn *websocket.Conn, bin, dir, sig
 			}
 		}
 	}
-}
-
-// sanitizedEnv returns the server environment with ANTHROPIC_API_KEY removed, so
-// an API key in Nexus's own environment can never redirect the child's billing
-// to the API. CLAUDE_CODE_OAUTH_TOKEN (if present) and the logged-in ~/.claude
-// session are left intact — the CLI prefers the token, else the session, keeping
-// usage on the Pro/Max subscription.
-func sanitizedEnv() []string {
-	src := os.Environ()
-	out := make([]string, 0, len(src))
-	for _, kv := range src {
-		if strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return out
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {

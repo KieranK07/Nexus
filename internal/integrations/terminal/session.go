@@ -10,6 +10,8 @@ import (
 	"github.com/aymanbagabas/go-pty"
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
+
+	"nexus/internal/claudecli"
 )
 
 // session.go adds persistent shell sessions: a PTY keyed by a client-supplied id
@@ -79,7 +81,7 @@ func (m *Module) spawnSession(id, bin, dir, sig string, args ...string) (*ptySes
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := ptmx.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
-	env := sanitizedEnv()
+	env := claudecli.Env()
 	if sig != "" {
 		env = append(env, "NEXUS_SIG="+sig, "NEXUS_ORIGIN="+m.selfURL)
 	}

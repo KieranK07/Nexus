@@ -14,6 +14,9 @@ the frontend embedded.
   chat pane, `claude -cli` the normal TUI.
 - **NET WORTH**: holdings valued at live prices, manual cash and liability
   balances, optional Plaid bank linking, monthly snapshots and a 30-day delta.
+- **ADVISOR**: a personal financial advisor chat (Claude Opus via the Claude Code
+  CLI on your subscription, not the API) that reads your net worth data through
+  its own tools and keeps long-term memory in SQLite.
 - **EMAIL**: a Gmail client with folders, search, a sanitized HTML reading pane,
   drafts and send.
 - **CALENDAR**: a month grid across Google calendars, with event creation.
@@ -120,7 +123,7 @@ go build -o nexus ./cmd/nexus
 - [docs/setup.md](docs/setup.md): passkey enrollment, Google, Plaid, home
   automation, CONSOLE shell
 - [docs/internals.md](docs/internals.md): remote MCP endpoint, assistant model
-  routing and memory, net worth math
+  routing and memory, net worth math, the ADVISOR tab
 
 ## License
 

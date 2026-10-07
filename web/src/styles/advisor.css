@@ -1,0 +1,596 @@
+/* ============================================================================
+   ADVISOR tab. New tokens only (tokens.css top block): no compat-shim names.
+   ============================================================================ */
+
+.adv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  font-family: var(--mono);
+  font-size: var(--fs-base);
+  line-height: var(--lh);
+  color: var(--fg);
+}
+
+.adv-dim {
+  color: var(--fg-dim);
+  font-size: var(--fs-sm);
+}
+.adv-accent {
+  color: var(--accent);
+}
+.adv-err {
+  color: var(--negative);
+  font-size: var(--fs-sm);
+  padding: var(--sp-2) 0;
+}
+.adv-h {
+  margin: 0;
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: var(--ls-label);
+  color: var(--fg-dim);
+}
+.adv-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-left: var(--sp-2);
+  font: inherit;
+  font-size: var(--fs-micro);
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.adv-pill {
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  padding: 0 var(--sp-1);
+  border: 1px solid currentColor;
+}
+.adv-pill.warn {
+  color: var(--warn);
+}
+
+/* --- header: sub-tabs, usage, settings ----------------------------------- */
+.adv-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3) var(--sp-5);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: var(--sp-2);
+}
+.adv-tabs {
+  display: flex;
+  gap: var(--sp-1);
+}
+.adv-tab {
+  background: none;
+  border: 1px solid var(--rule-strong);
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: var(--fs-sm);
+  letter-spacing: var(--ls-label);
+  padding: var(--sp-1) var(--sp-3);
+  cursor: pointer;
+  transition: color var(--dur), background var(--dur);
+}
+.adv-tab:hover {
+  color: var(--fg);
+}
+.adv-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--inverse-fg);
+}
+.adv-tab:focus-visible,
+.adv-conv:focus-visible,
+.adv-chip button:focus-visible {
+  outline: var(--focus);
+}
+.adv-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  font-size: var(--fs-sm);
+  color: var(--fg-dim);
+}
+.adv-win {
+  white-space: nowrap;
+}
+.adv-bar {
+  color: var(--accent);
+  letter-spacing: -0.05em;
+}
+.adv-win.warm .adv-bar {
+  color: var(--warn);
+}
+.adv-win.hot,
+.adv-win.hot .adv-bar {
+  color: var(--negative);
+}
+.adv-settings {
+  display: flex;
+  gap: var(--sp-4);
+  margin-left: auto;
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  color: var(--fg-dim);
+}
+.adv-settings label,
+.adv-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  cursor: pointer;
+}
+input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+.adv-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid currentColor;
+  font-size: var(--fs-sm);
+}
+.adv-banner.warn {
+  color: var(--warn);
+}
+.adv-banner.neg {
+  color: var(--negative);
+}
+.adv-banner.dim {
+  color: var(--fg-dim);
+  border-color: var(--rule);
+}
+
+/* --- chat layout: sidebar | messages | context drawer -------------------- */
+.adv-chat {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  height: calc(100vh - var(--bar-h) - 170px);
+  min-height: 460px;
+  border: 1px solid var(--rule);
+}
+.adv-chat.with-drawer {
+  grid-template-columns: 230px minmax(0, 1fr) minmax(300px, 380px);
+}
+
+.adv-side {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--rule);
+  min-height: 0;
+}
+.adv-side-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-bottom: 1px solid var(--rule);
+}
+.adv-convs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1;
+}
+.adv-convs li {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--rule);
+}
+.adv-convs li.adv-dim {
+  padding: var(--sp-3);
+}
+.adv-convs li.active {
+  background: var(--bg-alt);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.adv-convs .icon-btn {
+  opacity: 0;
+  margin-right: var(--sp-1);
+}
+.adv-convs li:hover .icon-btn,
+.adv-convs .icon-btn:focus-visible {
+  opacity: 1;
+}
+.adv-conv {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  background: none;
+  border: 0;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+}
+.adv-conv:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.adv-conv-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.adv-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.adv-main-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--rule);
+}
+.adv-msgs {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+.adv-empty {
+  margin: auto;
+  max-width: 520px;
+  text-align: center;
+  color: var(--fg-dim);
+}
+.adv-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.adv-msg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-width: 820px;
+}
+.adv-msg.user {
+  align-self: flex-end;
+  max-width: 640px;
+}
+.adv-msg-head {
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: var(--ls-label);
+  color: var(--accent);
+}
+.adv-msg.user .adv-msg-head {
+  color: var(--fg-dim);
+  text-align: right;
+}
+.adv-msg-head .adv-dim {
+  font-size: var(--fs-micro);
+  font-weight: 400;
+}
+.adv-user-text {
+  white-space: pre-wrap;
+  background: var(--bg-alt);
+  border: 1px solid var(--rule);
+  padding: var(--sp-2) var(--sp-3);
+}
+.adv-thinking::after {
+  content: "▋";
+  margin-left: 2px;
+  color: var(--accent);
+  animation: adv-blink 1s steps(1) infinite;
+}
+@keyframes adv-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.adv-tools {
+  font-size: var(--fs-sm);
+  color: var(--fg-faint);
+}
+
+.adv-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.adv-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+}
+.adv-chip.limit {
+  color: var(--warn);
+  border: 1px solid var(--warn);
+  padding: 2px var(--sp-2);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  align-self: flex-start;
+}
+.adv-chip > button {
+  background: var(--bg-alt);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-sm);
+  padding: 2px var(--sp-2);
+  cursor: pointer;
+  text-align: left;
+}
+.adv-chip.updated > button {
+  border-color: var(--info);
+  color: var(--info);
+}
+.adv-chip.forgotten > button {
+  border-color: var(--rule-strong);
+  color: var(--fg-dim);
+}
+.adv-chip.undone > button {
+  text-decoration: line-through;
+  border-color: var(--rule);
+  color: var(--fg-faint);
+  cursor: default;
+}
+/* Inline, not a floating popover: it expands the message, so the scroll
+   container can never clip it. */
+.adv-chip-pop {
+  width: min(480px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--bg);
+  border: 1px solid var(--rule-strong);
+  box-shadow: var(--shadow-overlay);
+}
+.adv-chip-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.adv-compose {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: stretch;
+  padding: var(--sp-3);
+  border-top: 1px solid var(--rule);
+}
+.adv-compose textarea {
+  flex: 1;
+  resize: none;
+}
+
+/* --- context drawer ------------------------------------------------------ */
+.adv-drawer {
+  border-left: 1px solid var(--rule);
+  overflow-y: auto;
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.adv-drawer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: var(--ls-label);
+}
+.adv-drawer .adv-h {
+  margin-top: var(--sp-3);
+  border-top: 1px solid var(--rule);
+  padding-top: var(--sp-3);
+}
+.adv-kv {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+}
+.adv-kv div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.adv-kv dt {
+  color: var(--fg-dim);
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+}
+.adv-kv dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.adv-flags {
+  margin: 0;
+  padding-left: 1.2em;
+  color: var(--warn);
+  font-size: var(--fs-sm);
+}
+.adv-drawer summary {
+  cursor: pointer;
+  color: var(--fg-dim);
+  font-size: var(--fs-sm);
+}
+.adv-pre {
+  margin: var(--sp-2) 0 0;
+  padding: var(--sp-2);
+  background: var(--bg-alt);
+  border: 1px solid var(--rule);
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+/* --- MEMORY & PLAN panels ------------------------------------------------ */
+.adv-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-width: 1100px;
+}
+.adv-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--fs-sm);
+  color: var(--fg-dim);
+}
+.adv-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.adv-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.adv-group-head .btn {
+  margin-left: auto;
+}
+.adv-fact {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.adv-fact.inactive {
+  color: var(--fg-faint);
+}
+.adv-fact.editing {
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.adv-fact.editing textarea {
+  flex: 1;
+  min-width: 240px;
+}
+.adv-fact-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.adv-row-actions {
+  display: flex;
+  gap: var(--sp-1);
+  flex-shrink: 0;
+}
+.adv-form-row {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.adv-form-row.wrap {
+  flex-wrap: wrap;
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.adv-form-row.wrap .input {
+  width: auto;
+  flex: 1 1 160px;
+}
+.adv-form-row .adv-w-num {
+  flex: 0 1 110px;
+}
+.adv-form-row .adv-w-date {
+  flex: 0 1 150px;
+}
+.adv-form-row .adv-w-sel {
+  flex: 0 1 170px;
+}
+.adv-form-row .adv-w-pri {
+  flex: 0 0 70px;
+}
+.adv-w-cat {
+  width: auto;
+  flex: 0 0 160px;
+}
+
+.adv-table {
+  display: flex;
+  flex-direction: column;
+}
+.adv-tr {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) 110px 150px 140px minmax(140px, 1.6fr) 70px;
+  gap: var(--sp-2);
+  align-items: center;
+  padding: var(--sp-1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.adv-th {
+  font-size: var(--fs-micro);
+  letter-spacing: var(--ls-label);
+  color: var(--fg-dim);
+}
+.adv-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- narrow screens ------------------------------------------------------ */
+@media (max-width: 760px) {
+  .adv-chat,
+  .adv-chat.with-drawer {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: calc(100vh - var(--bar-h) - 150px);
+  }
+  .adv-side {
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+    max-height: 150px;
+  }
+  .adv-side-actions {
+    flex-direction: row;
+  }
+  .adv-drawer {
+    position: fixed;
+    inset: var(--bar-h) 0 0 0;
+    z-index: 20;
+    background: var(--bg);
+  }
+  .adv-settings {
+    margin-left: 0;
+  }
+  .adv-tr {
+    grid-template-columns: 1fr 1fr;
+  }
+  .adv-th {
+    display: none;
+  }
+  .adv-form-row:not(.wrap) {
+    flex-wrap: wrap;
+  }
+}

@@ -5,6 +5,7 @@ import { StatusBar, type View } from "./StatusBar";
 import { LandingView } from "./LandingView";
 import { ConsoleView } from "./ConsoleView";
 import { NetWorthView } from "./NetWorthView";
+import { AdvisorView } from "./AdvisorView";
 import { MailView } from "./MailView";
 import { CalendarView } from "./CalendarView";
 import { ControlView } from "./ControlView";
@@ -183,6 +184,8 @@ export function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void
           />,
         )}
         {pane("NET WORTH", <NetWorthView csrf={me.csrf} />, "view-wrap")}
+        {/* Kept mounted after first visit so an answer keeps streaming while you look elsewhere. */}
+        {pane("ADVISOR", <AdvisorView csrf={me.csrf} />)}
         {pane("EMAIL", <MailView csrf={me.csrf} />)}
         {pane("CALENDAR", <CalendarView csrf={me.csrf} />)}
         {pane("CONTROL", <ControlView csrf={me.csrf} />)}

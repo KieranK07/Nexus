@@ -72,7 +72,8 @@ type PlaidAccount struct {
 	Institution  string         `json:"institution"`
 	Name         string         `json:"name"`
 	Mask         string         `json:"mask"`
-	Kind         string         `json:"kind"` // cash | liability
+	Kind         string         `json:"kind"`    // cash | liability
+	Subtype      string         `json:"subtype"` // Plaid subtype: roth, ira, brokerage, savings, credit card, ...
 	Currency     string         `json:"currency"`
 	BalanceCents int64          `json:"balanceCents"`
 	Balance      string         `json:"balance"`
@@ -87,12 +88,16 @@ type PlaidHolding struct {
 	Name       string `json:"name"`
 	Qty        string `json:"qty"`
 	Price      string `json:"price"`
+	PriceCents int64  `json:"priceCents"`
 	Value      string `json:"value"`
 	ValueCents int64  `json:"valueCents"`
 	Change     string `json:"change"`    // day change value, e.g. "+$12.40"
 	ChangePct  string `json:"changePct"` // e.g. "+1.2%"
 	ChangePos  bool   `json:"changePos"`
 	HasChange  bool   `json:"hasChange"`
+	// CostBasisCents is Plaid's total cost basis for the position; nil when the
+	// institution doesn't report it.
+	CostBasisCents *int64 `json:"costBasisCents,omitempty"`
 }
 
 // PlaidItem is one linked institution. The id is what DELETE
@@ -153,7 +158,7 @@ func (p *plaidClient) status(ctx context.Context) (plaidStatus, error) {
 	}
 
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT id, institution, name, mask, kind, currency, balance_cents, synced_at
+		SELECT id, institution, name, mask, kind, subtype, currency, balance_cents, synced_at
 		  FROM plaid_accounts ORDER BY institution, name`)
 	if err != nil {
 		return out, err
@@ -161,7 +166,7 @@ func (p *plaidClient) status(ctx context.Context) (plaidStatus, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var a PlaidAccount
-		if err := rows.Scan(&a.ID, &a.Institution, &a.Name, &a.Mask, &a.Kind, &a.Currency, &a.BalanceCents, &a.SyncedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Institution, &a.Name, &a.Mask, &a.Kind, &a.Subtype, &a.Currency, &a.BalanceCents, &a.SyncedAt); err != nil {
 			return out, err
 		}
 		if a.Kind == "liability" {
@@ -179,7 +184,7 @@ func (p *plaidClient) status(ctx context.Context) (plaidStatus, error) {
 // money strings and deriving each position's day change from its previous close.
 func (p *plaidClient) holdingsByAccount(ctx context.Context) (map[string][]PlaidHolding, error) {
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT account_id, ticker, name, qty, price_cents, value_cents, close_cents
+		SELECT account_id, ticker, name, qty, price_cents, value_cents, close_cents, cost_basis_cents
 		  FROM plaid_holdings ORDER BY value_cents DESC`)
 	if err != nil {
 		return nil, err
@@ -189,11 +194,16 @@ func (p *plaidClient) holdingsByAccount(ctx context.Context) (map[string][]Plaid
 	for rows.Next() {
 		var acct string
 		var priceC, valueC, closeC int64
+		var basis sql.NullInt64
 		var h PlaidHolding
-		if err := rows.Scan(&acct, &h.Ticker, &h.Name, &h.Qty, &priceC, &valueC, &closeC); err != nil {
+		if err := rows.Scan(&acct, &h.Ticker, &h.Name, &h.Qty, &priceC, &valueC, &closeC, &basis); err != nil {
 			return nil, err
 		}
+		if basis.Valid {
+			h.CostBasisCents = &basis.Int64
+		}
 		h.Price = formatMoney(priceC)
+		h.PriceCents = priceC
 		h.Value = formatMoney(valueC)
 		h.ValueCents = valueC
 		// Day change vs previous close, when both prices are known and differ.
@@ -409,10 +419,11 @@ func (p *plaidClient) sync(ctx context.Context) error {
 func (p *plaidClient) syncItem(ctx context.Context, it plaidItem) (int, error) {
 	var out struct {
 		Accounts []struct {
-			ID       string `json:"account_id"`
-			Name     string `json:"name"`
-			Mask     string `json:"mask"`
-			Type     string `json:"type"` // depository | credit | loan | investment
+			ID       string  `json:"account_id"`
+			Name     string  `json:"name"`
+			Mask     string  `json:"mask"`
+			Type     string  `json:"type"` // depository | credit | loan | investment
+			Subtype  *string `json:"subtype"`
 			Balances struct {
 				Available    *float64 `json:"available"`
 				Current      *float64 `json:"current"`
@@ -466,10 +477,14 @@ func (p *plaidClient) syncItem(ctx context.Context, it plaidItem) (int, error) {
 		if a.Balances.CurrencyCode != nil && *a.Balances.CurrencyCode != "" {
 			cur = *a.Balances.CurrencyCode
 		}
+		subtype := ""
+		if a.Subtype != nil {
+			subtype = *a.Subtype
+		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO plaid_accounts (id, item_id, institution, name, mask, kind, currency, balance_cents, synced_at)
-			VALUES (?,?,?,?,?,?,?,?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
-			a.ID, it.id, it.institution, a.Name, a.Mask, kind, cur, cents); err != nil {
+			INSERT INTO plaid_accounts (id, item_id, institution, name, mask, kind, subtype, currency, balance_cents, synced_at)
+			VALUES (?,?,?,?,?,?,?,?,?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+			a.ID, it.id, it.institution, a.Name, a.Mask, kind, subtype, cur, cents); err != nil {
 			return 0, err
 		}
 		n++
@@ -499,6 +514,7 @@ func (p *plaidClient) syncHoldings(ctx context.Context, it plaidItem) error {
 			Quantity         float64  `json:"quantity"`
 			InstitutionPrice *float64 `json:"institution_price"`
 			InstitutionValue *float64 `json:"institution_value"`
+			CostBasis        *float64 `json:"cost_basis"`
 			CurrencyCode     *string  `json:"iso_currency_code"`
 		} `json:"holdings"`
 		Securities []struct {
@@ -562,11 +578,15 @@ func (p *plaidClient) syncHoldings(ctx context.Context, it plaidItem) error {
 		if h.CurrencyCode != nil && *h.CurrencyCode != "" {
 			cur = *h.CurrencyCode
 		}
+		var basis any // NULL when the institution doesn't report it
+		if h.CostBasis != nil {
+			basis = int64(math.Round(*h.CostBasis * 100))
+		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO plaid_holdings (item_id, account_id, institution, ticker, name, qty, price_cents, value_cents, close_cents, currency, synced_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+			INSERT INTO plaid_holdings (item_id, account_id, institution, ticker, name, qty, price_cents, value_cents, close_cents, cost_basis_cents, currency, synced_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
 			it.id, h.AccountID, it.institution, ticker, s.name, formatShareQty(h.Quantity),
-			int64(math.Round(price*100)), int64(math.Round(value*100)), int64(math.Round(s.close*100)), cur); err != nil {
+			int64(math.Round(price*100)), int64(math.Round(value*100)), int64(math.Round(s.close*100)), basis, cur); err != nil {
 			return err
 		}
 	}

@@ -104,3 +104,67 @@ WORTH** tab with editable holdings/balances and a "Take snapshot" button.
   `POST /api/networth/snapshot` triggers one on demand.
 - **Staleness.** If the oldest manual balance was updated more than 7 days ago,
   the card shows an "update balances" nudge (UI state only, no notification).
+
+## Advisor
+
+The **ADVISOR** tab (`internal/integrations/advisor`) is a financial-advisor chat
+that runs on the owner's Claude subscription through the Claude Code CLI, never
+the Anthropic API. Each message spawns one headless turn:
+
+```
+claude -p --model claude-opus-5-5 --output-format stream-json --verbose
+  --include-partial-messages [--resume <session_id>]
+  --strict-mcp-config --setting-sources ""
+  --append-system-prompt-file ~/.nexus/advisor/advisor_system_prompt.md
+  --mcp-config '{"mcpServers":{"advisor":{"type":"http","url":"http://127.0.0.1:<port>/api/advisor-mcp/<token>/<conversation>"}}}'
+  --tools ""                         # "WebSearch" when the setting is on
+  --allowedTools "mcp__advisor__*"   # + WebSearch
+  --disallowedTools "Bash,Edit,Write,Read,WebFetch,Glob,Grep,NotebookEdit"
+  --permission-mode dontAsk
+```
+
+The message goes in on stdin, the working directory is the empty
+`~/.nexus/advisor-sandbox`, and stream-json text deltas are relayed to the
+browser over SSE (`POST /api/advisor/chat`).
+
+- **Billing.** `internal/claudecli.Env` strips `ANTHROPIC_API_KEY` and
+  `ANTHROPIC_AUTH_TOKEN` from every CLI child (CONSOLE uses it too). At boot,
+  `RunSelfTest` runs one tiny Haiku prompt. It passes only if the init event
+  reports `apiKeySource: "none"` and the turn reports subscription usage windows
+  (`rate_limit_event`). Otherwise the tab shows a warning banner.
+- **Isolation.** `--setting-sources ""` keeps the owner's hooks, plugins and
+  settings out of the session, and `--strict-mcp-config` ignores their MCP
+  servers. Don't swap in `--safe-mode` (it drops `--mcp-config` servers too) or
+  `--bare` (it forces API-key auth).
+- **Tools.** The MCP endpoint is served in-process, not as a stdio binary, so it
+  shares the net worth price cache and the one SQLite writer. It is mounted
+  outside the session gate, because the CLI has no cookie. It answers only on
+  loopback, only without `CF-Connecting-IP`, only with the per-boot random
+  token, and only while that conversation has a turn in flight. Tools:
+  `get_snapshot`, `get_accounts`, `get_holdings`, `get_net_worth_history`,
+  `get_income`, `get_goals`, `get_quote`, `calculate` (exact arithmetic or
+  rebalance sizing), `remember_fact`, `update_fact`, `forget_fact` and
+  `search_facts`. None of them move money or touch files.
+- **Snapshot.** Built fresh on each call from `networth.Module.Current` (the
+  tab's own `gather`) plus `account_labels`, `target_allocations`, `goals`,
+  `income` and the last 90 days of `nw_snapshots`. Plaid's account subtype drives
+  the retirement and tax-treatment split, and earmarked accounts are carved out
+  of deployable cash. Asset class, sector and AI/semiconductor look-through come
+  from a static ticker table; unknown tickers are listed as unclassified.
+- **Memory.** Facts (`advisor_facts`) and conversation summaries
+  (`conversation_summaries`, FTS5-indexed) live in SQLite. A turn that starts a
+  CLI session gets a `<nexus_memory>` block in front of the message: every
+  active fact, the 5 newest summaries, older summaries that match the question,
+  and, for a rotated or expired session, that conversation's own history. A
+  Sonnet call summarizes conversations that have been idle for 30 minutes (a
+  scheduler job every 10 minutes). After 20 messages in one CLI session, it
+  summarizes and the next turn starts a fresh session. If a session was pruned
+  by the CLI, the turn falls back to a fresh session with memory injected.
+- **Limits.** A `rejected` rate-limit event, or a usage-limit result, shows
+  "Opus limit hit, resets at X". With the Sonnet fallback setting on, the turn
+  reruns on `claude-sonnet-5-5`, and later turns go straight to Sonnet until
+  the reset. The header shows the subscription's 5-hour and 7-day usage instead
+  of a dollar cost.
+- **Migration.** `0012_advisor.sql` applies automatically on the next start.
+  Subtype and cost basis fill in on the next Plaid sync.
+

@@ -22,6 +22,7 @@ import (
 	"nexus/internal/crypto"
 	"nexus/internal/db"
 	"nexus/internal/integrations"
+	"nexus/internal/integrations/advisor"
 	"nexus/internal/integrations/assistant"
 	"nexus/internal/integrations/control"
 	"nexus/internal/integrations/google"
@@ -184,6 +185,18 @@ func run() error {
 	}
 	registry.Register(assistant.New(assistantDeps))
 
+	// Advisor: a financial-advisor chat on the Claude subscription through the
+	// Claude Code CLI (`claude -p`, never the API). Its MCP tools read money
+	// through the net worth module, so valuation and pricing aren't duplicated.
+	adv := advisor.New(advisor.Deps{
+		DB:      database.DB,
+		Audit:   auditor,
+		SelfURL: fmt.Sprintf("http://127.0.0.1:%d", cfg.Port),
+		Current: nwModule.Current,
+		Quote:   nwModule.LiveQuote,
+	})
+	registry.Register(adv)
+
 	// Claude Code terminal: interactive `claude` CLI in a PTY, streamed to the
 	// browser. Always registered; the endpoints fail clearly when NEXUS_CC_BASE_DIR
 	// is unset (the feature is opt-in and confined to that directory).
@@ -280,6 +293,10 @@ func run() error {
 	// shutdown context is cancelled. Jobs first fire after one interval, so this
 	// adds no startup work.
 	go integrations.RunScheduler(ctx, registry)
+
+	// One tiny prompt confirms the advisor's CLI bills the subscription, not an
+	// API key; the ADVISOR tab shows a warning banner if it doesn't.
+	go adv.RunSelfTest(ctx)
 
 	errCh := make(chan error, 1)
 	go func() {
